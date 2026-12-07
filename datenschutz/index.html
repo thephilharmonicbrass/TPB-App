@@ -2,50 +2,14 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0c0b09">
 <title>Datenschutz · TPB Ensemble</title>
 <link rel="icon" href="../icon-192.png?v=3">
 <link rel="stylesheet" href="../assets/schrift/schrift.css?v=1">
-<style>
-/* Datenschutzerklärung der TPB-App (F-035, Version 12; Sicherung F-060, Version 13.1). Quelle: TPB-Backup/app-werkzeug/quelle/datenschutz.html,
-   wird von baue_app.py nach TPB-App/datenschutz/index.html kopiert. Lesbar ohne Anmeldung und ohne Netz. */
-:root {
-  color-scheme: dark;
-  --ink: #0c0b09; --band: #15130f; --rule: #2c281f;
-  --text: #fbf8f1; --muted: #c8bfab; --gold: #c9a95c; --gold-hi: #d8ae3d; --on-gold: #15110a;
-  --font-display: "Bodoni Moda", "Bodoni 72", Didot, Georgia, serif;
-  --font-ui: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-html, body { background: var(--ink); }
-body { margin: 0; color: var(--text); font: 400 1rem/1.55 var(--font-ui); -webkit-text-size-adjust: 100%; }
-/* lange Wörter (z. B. „Datenschutzerklärung“) bei großer Schrift trennen statt seitlich scrollen */
-article { overflow-wrap: break-word; -webkit-hyphens: auto; hyphens: auto; }
-.wrap { max-width: 42rem; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(40px + env(safe-area-inset-bottom, 0px)); }
-.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
-.back { color: var(--gold); font: 600 0.875rem/1 var(--font-ui); padding: 10px 0; text-decoration: none; }
-.back:hover, .back:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
-.lang { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--rule); border-radius: 999px; }
-.lang button { appearance: none; border: 0; background: none; color: var(--muted); font: 600 0.8125rem/1 var(--font-ui); padding: 8px 12px; border-radius: 999px; cursor: pointer; }
-.lang button[aria-pressed="true"] { background: var(--gold); color: var(--on-gold); }
-:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.eyebrow { margin: 18px 0 0; font: 500 0.75rem/1.2 var(--font-data); letter-spacing: 0.22em; text-transform: uppercase; color: var(--gold); }
-h1 { margin: 6px 0 4px; font: 500 2rem/1.1 var(--font-display); text-wrap: balance; }
-h2 { margin: 30px 0 8px; font: 500 1.375rem/1.2 var(--font-display); color: var(--text); }
-p { margin: 0 0 12px; }
-.stand { color: var(--muted); font-size: 0.875rem; }
-a { color: var(--gold-hi); text-underline-offset: 2px; overflow-wrap: anywhere; }
-address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px; background: var(--band); }
-.tab { margin: 6px 0 14px; border-top: 1px solid var(--rule); }
-.tab > div { padding: 10px 0; border-bottom: 1px solid var(--rule); }
-.tab b { display: block; color: var(--gold); font-weight: 600; }
-.tab span { display: block; }
-.tab .meta { color: var(--muted); font-size: 0.875rem; }
-.box { margin: 0 0 12px; padding: 12px 14px; border-left: 3px solid var(--gold); background: var(--band); border-radius: 0 12px 12px 0; }
-[hidden] { display: none !important; }
-</style>
+<link rel="stylesheet" href="../assets/app/datenschutz.css?v=f10191cc5a93" integrity="sha384-LEYEcfpYuq9/DtJu14GEOaWy/pUrPwyrcGXaJ0YbQjWT2kmXPgRoc07tU2xXFJNA">
 </head>
 <body>
 <div class="wrap">
@@ -60,7 +24,7 @@ address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px 
 <article lang="de" id="text-de">
 <p class="eyebrow">The Philharmonic Brass</p>
 <h1>Datenschutzerklärung der TPB-App</h1>
-<p class="stand">Stand: 27. November 2026</p>
+<p class="stand">Stand: 7. Dezember 2026</p>
 
 <h2>1. Wer ist verantwortlich?</h2>
 <p>Verantwortlich für die Verarbeitung Ihrer Daten in der TPB-App ist:</p>
@@ -70,9 +34,9 @@ address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px 
 <h2>2. Welche Daten verarbeitet die App?</h2>
 <p>Die App dient der internen Organisation des Ensembles: Termine, Zusagen, Unterlagen und Nachrichten. Nutzen können sie nur Mitglieder, die die Leitung eingeladen hat.</p>
 <div class="tab">
-  <div><b>Konto</b><span>Name, E-Mail-Adresse, Register, Platz, Rolle (Leitung oder Musiker), Sparte der Leitung, aktiv oder nicht</span><span class="meta">Wer sieht sie: Name, Register und Platz alle Mitglieder; die E-Mail-Adresse nur die Leitung und Sie selbst</span></div>
+  <div><b>Konto</b><span>Name, E-Mail-Adresse, Register, Platz, Rolle (Leitung oder Musiker), Sparte der Leitung, aktiv oder nicht</span><span class="meta">Wer sieht sie: Name, Register und Platz alle Mitglieder; die E-Mail-Adresse nur die Leitung und Sie selbst. Auf einem Stammplatz kann auch eine Person nur mit ihrem Namen eingetragen sein, bevor sie eingeladen ist; gespeichert werden dann nur Name, Register und Platz, sichtbar für alle Mitglieder.</span></div>
   <div><b>Anmeldung</b><span>Einmal-Code per E-Mail, Anmeldezeitpunkt, IP-Adresse und Browserkennung der Sitzung</span><span class="meta">Wer sieht sie: nur die Technik (Supabase), nicht die Mitglieder</span></div>
-  <div><b>Zusagen</b><span>Ihre Antwort je Projekt und Platz, Zeitpunkt, wer sie eingetragen hat, Erinnerungen</span><span class="meta">Wer sieht sie: alle Mitglieder; Aushilfen und deren Namen nur die Leitung</span></div>
+  <div><b>Zusagen</b><span>Ihre Antwort je Projekt und Platz, Zeitpunkt, wer sie eingetragen hat, Erinnerungen</span><span class="meta">Wer sieht sie: alle Mitglieder; Aushilfen mit Name und Notiz (z. B. Kontakt) nur die Leitung und das jeweilige Register. In zugesagten Projekten dürfen Mitglieder für die Plätze ihres Registers Zusagen, Absagen, Platztausch und Aushilfen eintragen. Zwei von der Leitung bestimmte Personen mit Besetzungsrecht sehen alle Aushilfen und dürfen für alle Plätze und Projekte Zusagen, Absagen, Platztausch und Aushilfen eintragen sowie Namen und Stammplätze der Mitglieder ändern.</span></div>
   <div><b>Besetzung</b><span>wer welchen Platz in welchem Projekt spielt (Platztausch)</span><span class="meta">Wer sieht sie: alle Mitglieder</span></div>
   <div><b>Ablage</b><span>Dateien und Links der Leitung mit Titel, Größe und wer sie abgelegt hat</span><span class="meta">Wer sieht sie: Stufe „Ensemble“ alle Mitglieder; „intern“ die Leitung und wer eine Leseaufforderung dazu bekommen hat</span></div>
   <div><b>Leseaufforderungen</b><span>wer gebeten wurde, wer gebeten hat, wann gelesen, wann erinnert</span><span class="meta">Wer sieht sie: die Leitung sowie Sie für Ihre eigenen</span></div>
@@ -114,6 +78,7 @@ address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px 
   <div><b>Anmeldesitzungen (mit IP-Adresse und Browserkennung)</b><span>bis Sie sich abmelden oder Ihr Konto gelöscht wird</span></div>
   <div><b>Technische Protokolle bei Supabase</b><span>1 Tag</span></div>
   <div><b>Push-Geräte</b><span>bis Sie Benachrichtigungen ausschalten oder das Gerät die Adresse ungültig macht</span></div>
+  <div><b>Änderungsprotokoll</b><span>3 Jahre; auch der Name ausgetretener oder gelöschter Mitglieder bleibt so lange im Protokoll</span></div>
   <div><b>Sicherung</b><span>tägliche Sicherung 30 Tage, Sonntags-Sicherung und Sicherung vor einer Löschung 90 Tage, danach automatisch gelöscht</span></div>
 </div>
 <p>Gelöschte Daten bleiben noch bis zu 90 Tage in der verschlüsselten Sicherung und sind danach endgültig entfernt.</p>
@@ -127,6 +92,7 @@ address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px 
 
 <h2>8. Weitere Hinweise</h2>
 <p><b>Speicher auf Ihrem Gerät.</b> Die App legt im Browser-Speicher Ihres Geräts nur ab, was sie zum Funktionieren braucht: Ihre Anmeldung, die gewählte Schriftgröße, ob der Installationshinweis ausgeblendet ist, die App-Seite und, damit die App auch ohne Netz funktioniert, den zuletzt geladenen Stand (Termine, Zusagen, Besetzung, Mitgliederliste) sowie ausgewählte Dateien (fürs Ensemble freigegebene, solche mit Leseaufforderung an Sie und solche zu Projekten der nächsten 30 Tage). Beim Abmelden werden diese Daten vom Gerät gelöscht. Es gibt keine Cookies zu Werbe- oder Analysezwecken. Diese Speicherung ist für den von Ihnen gewünschten Dienst unbedingt erforderlich (§ 165 Abs. 3 TKG 2021).</p>
+<p><b>Änderungsprotokoll.</b> Damit nachvollziehbar bleibt, wer was geändert hat, hält die App Löschungen (Mitglieder, Projekte, Termine, Dateien, Bühnenpläne) und Änderungen von Rollen (Leitung, Sparte, Administrator, Besetzungsrecht, Zugang) mit Name der handelnden Person, Bezeichnung des Eintrags und Zeitpunkt fest. Einsehen kann das Protokoll nur die Leitung; ändern kann es niemand. Die Einträge werden nach 3 Jahren gelöscht. Rechtsgrundlage ist unser berechtigtes Interesse an der Sicherheit und Nachvollziehbarkeit der Vereinsverwaltung (Art. 6 Abs. 1 lit. f DSGVO).</p>
 <p><b>Pflicht zur Angabe.</b> Ohne Name und E-Mail-Adresse kann kein Konto angelegt werden. Benachrichtigungen sind freiwillig.</p>
 <p><b>Keine automatisierten Entscheidungen.</b> Die App trifft keine Entscheidungen, die allein auf automatisierter Verarbeitung beruhen (Art. 22 DSGVO).</p>
 <p><b>Änderungen.</b> Ändert sich etwas an der App, passen wir diese Erklärung an. Die aktuelle Fassung steht immer unter Infos.</p>
@@ -135,7 +101,7 @@ address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px 
 <article lang="en" id="text-en" hidden>
 <p class="eyebrow">The Philharmonic Brass</p>
 <h1>Privacy Policy of the TPB App</h1>
-<p class="stand">Last updated: 27 November 2026 · In case of doubt, the German version applies.</p>
+<p class="stand">Last updated: 7 December 2026 · In case of doubt, the German version applies.</p>
 
 <h2>1. Who is responsible?</h2>
 <p>The controller responsible for processing your data in the TPB App is:</p>
@@ -145,9 +111,9 @@ address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px 
 <h2>2. What data does the app process?</h2>
 <p>The app is used for the internal organisation of the ensemble: dates, confirmations, documents and messages. Only members invited by the management can use it.</p>
 <div class="tab">
-  <div><b>Account</b><span>Name, email address, section, seat, role (management or musician), management area, active or not</span><span class="meta">Who can see it: name, section and seat all members; the email address only the management and you</span></div>
+  <div><b>Account</b><span>Name, email address, section, seat, role (management or musician), management area, active or not</span><span class="meta">Who can see it: name, section and seat all members; the email address only the management and you. A person may be listed on a permanent seat with their name only before being invited; in that case only name, section and seat are stored, visible to all members.</span></div>
   <div><b>Sign-in</b><span>One-time code by email, time of sign-in, IP address and browser identifier of the session</span><span class="meta">Who can see it: only the technical provider (Supabase), not the members</span></div>
-  <div><b>Confirmations</b><span>Your answer per project and seat, time, who entered it, reminders</span><span class="meta">Who can see it: all members; substitutes and their names only the management</span></div>
+  <div><b>Confirmations</b><span>Your answer per project and seat, time, who entered it, reminders</span><span class="meta">Who can see it: all members; substitutes with name and note (e.g. contact details) only the management and the section concerned. In confirmed projects, members may enter confirmations, cancellations, seat swaps and substitutes for the seats of their own section. Two persons designated by the management with staffing rights can see all substitutes, enter confirmations, cancellations, seat swaps and substitutes for all seats and projects, and change members' names and permanent seats.</span></div>
   <div><b>Line-up</b><span>Who plays which seat in which project (seat swaps)</span><span class="meta">Who can see it: all members</span></div>
   <div><b>Documents</b><span>Files and links from the management with title, size and who added them</span><span class="meta">Who can see it: level “Ensemble” all members; “internal” the management and anyone asked to read the file</span></div>
   <div><b>Read requests</b><span>Who was asked, who asked, when read, when reminded</span><span class="meta">Who can see it: the management, and you for your own</span></div>
@@ -189,6 +155,7 @@ address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px 
   <div><b>Sign-in sessions (with IP address and browser identifier)</b><span>Until you sign out or your account is deleted</span></div>
   <div><b>Technical logs at Supabase</b><span>1 day</span></div>
   <div><b>Push devices</b><span>Until you turn notifications off or the device invalidates the address</span></div>
+  <div><b>Change log</b><span>3 years; the name of members who have left or been deleted also remains in the log for this period</span></div>
   <div><b>Backup</b><span>daily backups 30 days, Sunday backups and backups made before a deletion 90 days, then deleted automatically</span></div>
 </div>
 <p>Deleted data remains in the encrypted backup for up to 90 days and is then removed permanently.</p>
@@ -202,46 +169,12 @@ address { font-style: normal; margin: 0 0 12px; padding: 12px 14px; border: 1px 
 
 <h2>8. Further information</h2>
 <p><b>Storage on your device.</b> The app stores in your device’s browser storage only what it needs to work: your sign-in, the chosen font size, whether the installation hint is hidden, the app page and, so that the app also works offline, the most recently loaded data (dates, confirmations, line-up, member list) and selected files (those shared with the ensemble, those with a read request to you and those for projects in the next 30 days). This data is deleted from the device when you sign out. There are no cookies for advertising or analytics. This storage is strictly necessary for the service you requested (§ 165(3) Austrian Telecommunications Act 2021).</p>
+<p><b>Change log.</b> So that it remains traceable who changed what, the app records deletions (members, projects, dates, files, stage plans) and changes of roles (management, department, administrator, casting right, access) with the name of the person acting, the name of the entry and the time. Only the management can view the log; nobody can change it. Entries are deleted after 3 years. The legal basis is our legitimate interest in the security and traceability of the association’s administration (Art. 6(1)(f) GDPR).</p>
 <p><b>Required information.</b> An account cannot be created without a name and email address. Notifications are optional.</p>
 <p><b>No automated decisions.</b> The app makes no decisions based solely on automated processing (Art. 22 GDPR).</p>
 <p><b>Changes.</b> If the app changes, we will update this policy. The current version is always available under Infos.</p>
 </article>
 </div>
-<script>
-(function () {
-  /* Schriftgröße wie in der App (Infos → Schriftgröße), ohne eigene Speicherung */
-  try {
-    var ui = JSON.parse(localStorage.getItem("tpb-beta-ui") || "null");
-    var f = parseFloat(ui && ui.fs) || 1, base = 16;
-    if (window.CSS && CSS.supports && CSS.supports("font", "-apple-system-body")) {
-      var d = document.createElement("div");
-      d.style.cssText = "position:absolute;visibility:hidden;font:-apple-system-body";
-      document.body.appendChild(d);
-      var v = parseFloat(getComputedStyle(d).fontSize);
-      d.parentNode.removeChild(d);
-      if (v > 0) base = v * 16 / 17;
-    }
-    document.documentElement.style.fontSize = Math.round(Math.min(base * f, 26) * 100) / 100 + "px";
-  } catch (e) { /* Standardgröße */ }
-  /* Sprache: #en oder #de in der Adresse (kein Element trägt diese id, damit die Seite oben bleibt), sonst Gerätesprache (Deutsch, wenn sie Deutsch ist) */
-  function setLang(l) {
-    document.documentElement.lang = l;
-    document.getElementById("text-de").hidden = l !== "de";
-    document.getElementById("text-en").hidden = l !== "en";
-    document.title = l === "en" ? "Privacy · TPB Ensemble" : "Datenschutz · TPB Ensemble";
-    [].forEach.call(document.querySelectorAll("[data-lang]"), function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-lang") === l)); });
-    var back = document.querySelector(".back");
-    back.textContent = back.getAttribute("data-" + l);
-  }
-  var h = location.hash.replace("#", "");
-  setLang(h === "en" || h === "de" ? h : (/^de\b/i.test(navigator.language || "de") ? "de" : "en"));
-  document.querySelector(".lang").addEventListener("click", function (e) {
-    var b = e.target.closest("[data-lang]");
-    if (!b) return;
-    setLang(b.getAttribute("data-lang"));
-    try { history.replaceState(null, "", "#" + b.getAttribute("data-lang")); } catch (x) { /* egal */ }
-  });
-})();
-</script>
+<script src="../assets/app/datenschutz.js?v=6b7f5f305bd5" integrity="sha384-ZS1jGxxg5vClx1eWa6n6DFVd+anVvTtShKBmbIh2TvVhTIDDIy6Eylljo2ABY9zt"></script>
 </body>
 </html>

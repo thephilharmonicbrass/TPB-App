@@ -70,8 +70,9 @@ jobs:
 
       - name: Versionsangabe der App lesen
         run: |
-          label=$(grep -o 'VERSION_LABEL = "[^"]*"' app/index.html | head -1 | sed 's/^VERSION_LABEL = "//; s/"$//')
-          if [ -z "$label" ]; then echo "::error::Keine Versionsangabe in index.html gefunden"; exit 1; fi
+          # seit 13.4 (Schutzkopf CSP) steht das Skript der App in assets/app/app.js
+          label=$(grep -o 'VERSION_LABEL = "[^"]*"' app/assets/app/app.js | head -1 | sed 's/^VERSION_LABEL = "//; s/"$//')
+          if [ -z "$label" ]; then echo "::error::Keine Versionsangabe in assets/app/app.js gefunden"; exit 1; fi
           echo "ERWARTET_APP=$label" >> "$GITHUB_ENV"
           echo "Version laut App: $label"
 
