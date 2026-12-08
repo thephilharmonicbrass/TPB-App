@@ -6,7 +6,7 @@
   var SB_URL = "https://vibrpjzjwpzifpljjukp.supabase.co";
   var SB_KEY = "sb_publishable_lVHKTlObiihOnrm-724Wdg_oPmVxItB";
   var UI_KEY = "tpb-beta-ui";
-  var VERSION_LABEL = "Version 13.4.1 · Stand 07.12.2026";
+  var VERSION_LABEL = "Version 13.4.2 · Stand 07.12.2026";
 
   var $ = function (s) { return document.querySelector(s); };
   function esc(s) {
@@ -1343,12 +1343,17 @@
       : r.sub === "zugesagt" ? "Hat abgesagt, die Aushilfe spielt." : r.sub === "angefragt" ? "Hat abgesagt, Aushilfe ist angefragt." : "Hat abgesagt, noch keine Aushilfe.";
     var cur = p.players[sid] || "";
     var g = gruppe(SEAT[sid].reg);
-    var others = members.filter(function (x) { return x.active && (!home || x.id !== home.id) && (lead || besetzen || (g && gruppe(x.register) === g)); })
+    /* 017 (Leo 07.12.2026): den eigenen Platz in einem Projekt ändert nur die Leitung – sich selbst nicht auswählbar,
+       niemand, dessen Wegsetzen den eigenen Stammplatz zurückgäbe */
+    var eigenPl = eigenerProjektplatz(p, sid);
+    var others = members.filter(function (x) { return x.active && (!home || x.id !== home.id) && (lead || besetzen || (g && gruppe(x.register) === g))
+        && !(nurAndere() && (x.id === me.id || (seatOfMemberIn(p, x.id) && eigenerProjektplatz(p, seatOfMemberIn(p, x.id))))); })
       .sort(function (a, b) { return (a.seat ? SEAT_IDX[a.seat] : 99) - (b.seat ? SEAT_IDX[b.seat] : 99) || a.name.localeCompare(b.name); });
-    var playerForm = '<form id="f-player" class="seat-form" novalidate><div class="fld"><label for="f-pl">Wer spielt diesen Platz in diesem Projekt?</label><select id="f-pl" name="member">' +
+    var playerForm = eigenPl ? '<p class="note" id="f-player-eigen">' + EIGENER_PROJEKTPLATZ_HINWEIS + "</p>" : '<form id="f-player" class="seat-form" novalidate><div class="fld"><label for="f-pl">Wer spielt diesen Platz in diesem Projekt?</label><select id="f-pl" name="member">' +
       '<option value="">' + (home ? "Stammspieler: " + esc(home.name) : "Stammplatz (noch frei)") + "</option>" +
       others.map(function (x) { return '<option value="' + x.id + '"' + (x.id === cur ? " selected" : "") + ">" + esc(x.name) + " · " + (x.seat && SEAT[x.seat] ? esc(SEAT[x.seat].label) : "ohne festen Platz") + "</option>"; }).join("") +
-      '</select></div><div class="btns"><button type="submit" class="btn">Spieler übernehmen</button></div></form>';
+      "</select></div>" + (nurAndere() ? '<p class="note" id="f-player-eigen">' + EIGENER_PROJEKTPLATZ_HINWEIS + "</p>" : "") +
+      '<div class="btns"><button type="submit" class="btn">Spieler übernehmen</button></div></form>';
     var subForm = r.r === "nein" ? '<form id="f-subname" class="seat-form" novalidate><div class="fld"><label for="f-sn">Name der Aushilfe</label>' +
       '<input id="f-sn" name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Vor- und Nachname" value="' + esc(r.subName || "") + '"></div>' +
       '<p class="note">Aushilfen und ihre Namen sehen nur die Leitung, das eigene Register und wer das Besetzungsrecht hat.</p><div class="btns"><button type="submit" class="btn">Name speichern</button></div></form>' : "";
@@ -1367,6 +1372,15 @@
   var EIGENER_PLATZ_HINWEIS = "Deinen eigenen Stammplatz ändert nur die Leitung.";
   function nurAndere() { return !isLead() && !!(me && me.id); }
   function eigenerPlatz(home) { return nurAndere() && !!home && home.id === me.id; }
+  /* 017 (Leo 07.12.2026): eigener Platz je Projekt – wie private.mein_projektplatz: dort gesetzt, oder eigener Stammplatz,
+     solange man im Projekt nicht woanders gesetzt ist. Ohne Leitung nicht änderbar (auch nicht abgeben oder zurückholen). */
+  var EIGENER_PROJEKTPLATZ_HINWEIS = "Deinen eigenen Platz ändert nur die Leitung.";
+  function eigenerProjektplatz(p, sid) {
+    if (!nurAndere() || !p) return false;
+    if (p.players && p.players[sid] === me.id) return true;
+    var home = memberOnSeat(sid);
+    return !!home && home.id === me.id && !seatOfMemberIn(p, me.id);
+  }
   function stammForms(home, eigen) {
     return '<div class="stamm"><p class="stamm-h">Stammplatz · gilt für alle Projekte</p>' +
       (home ? '<form id="f-stammname" class="seat-form" novalidate><div class="fld"><label for="f-stn">Name des Stammspielers</label>' +
@@ -1462,6 +1476,8 @@
     if (!p || !sid) return;
     var mid = form.member.value || null;
     var home = memberOnSeat(sid);
+    var vorher = mid ? seatOfMemberIn(p, mid) : null;
+    if (eigenerProjektplatz(p, sid) || (nurAndere() && mid === me.id) || (vorher && eigenerProjektplatz(p, vorher))) { closeSheet(); toast(EIGENER_PROJEKTPLATZ_HINWEIS); return; }
     if (home && mid === home.id) mid = null;
     if ((p.players[sid] || null) === mid) { closeSheet(); return; }
     var who = mid ? memberById(mid) : home;
