@@ -6,7 +6,7 @@
   var SB_URL = "https://vibrpjzjwpzifpljjukp.supabase.co";
   var SB_KEY = "sb_publishable_lVHKTlObiihOnrm-724Wdg_oPmVxItB";
   var UI_KEY = "tpb-beta-ui";
-  var VERSION_LABEL = "Version 13.4.2 · Stand 07.12.2026";
+  var VERSION_LABEL = "Version 13.5 · Stand 09.12.2026";
 
   var $ = function (s) { return document.querySelector(s); };
   function esc(s) {
@@ -204,7 +204,10 @@
         sb.from("members").select("id,name,register,seat,is_leitung,is_admin,sparte,active,user_id").order("name"),
         isLead() ? sb.from("member_emails").select("member_id,email") : Promise.resolve({ data: [] }),
         sb.from("stage_plans").select("id,title,project_id,updated_at").order("updated_at", { ascending: false }),
-        sb.from("read_requests").select("document_id,member_id,requested_by,requested_at,read_at,reminded_at")
+        sb.from("read_requests").select("document_id,member_id,requested_by,requested_at,read_at,reminded_at"),
+        /* Pinnboard (018): fehlt die Tabelle, bleibt das Brett ausgeblendet */
+        sb.from("pinn_karten").select("id,von,an,an_person,an_register,art,text,frist,project_id,pruef_status,geprueft_von,umfrage_optionen,umfrage_offen,umfrage_id,anzahl,erstellt_am,erledigt_am,loeschen_am,absender_gesehen_am," +
+          "pinn_empfaenger(karte_id,member_id,gelesen_am,erledigt_am,gesehen_am,angepinnt,ausgeblendet),pinn_antworten(id,karte_id,von,text,system,erstellt_am),pinn_stimmen(karte_id,member_id,option)")
       ]);
       res.slice(0, 5).forEach(chk);
       var raw = {
@@ -213,7 +216,8 @@
         emails: res[4].data || [],
         /* Bühnenpläne und Leseaufforderungen: fehlt die Tabelle, läuft die App ohne sie weiter */
         stagePlans: res[5] && !res[5].error ? (res[5].data || []) : [],
-        readReqs: res[6] && !res[6].error ? (res[6].data || []) : []
+        readReqs: res[6] && !res[6].error ? (res[6].data || []) : [],
+        pinn: res[7] && !res[7].error ? pinnFlach(res[7].data || []) : null
       };
       applyRaw(raw);
       offline = false;
@@ -259,6 +263,8 @@
     members = raw.members || [];
     emails = {};
     (raw.emails || []).forEach(function (e) { emails[e.member_id] = e.email; });
+    pinnRaw = raw.pinn || null;
+    buildPinn();
     if (!isLead() && (ui.tab === "leitung")) ui.tab = "start";
   }
 
@@ -574,6 +580,7 @@
     var counts = { zugesagt: 0, planung: 0, idee: 0 };
     projects.forEach(function (p) { counts[p.status]++; });
     var html = installHint() + '<p class="banner">Beta mit echten Daten. Erinnerungen werden in der Beta noch nicht per E-Mail verschickt.</p>';
+    html += pbDashboard();
     html += readSection();
     var open = myOpen();
     if (isLead()) {
@@ -597,6 +604,7 @@
     }
     html += '<section class="sec"><h2 class="sec-h">Als Nächstes</h2><div class="list">' + next.map(card).join("") + "</div></section>";
     html += '<p class="tally"><span><b>' + counts.zugesagt + "</b> zugesagt</span><span><b>" + counts.planung + "</b> in Planung</span><span><b>" + counts.idee + "</b> Idee</span></p>";
+    html += pbSection();
     return html;
   }
 
@@ -782,6 +790,587 @@
     }).join("") + "</section>";
   }
 
+  /* ---------- Pinnboard „Mein Brett“ (Stufe P1, Migration 018, Go Leo 08.12.2026) ----------
+     Vorlage: app-werkzeug/pinnboard/prototyp.html (Version 4). Karten an Person, Register, Leitung, Ensemble oder privat;
+     Spalten nach Lesestand („Nicht gelesen“ · „Gelesen“ · „Wird gelöscht“), Art nur als Überschrift der Karte.
+     Lesen über den Zeilenschutz, Schreiben nur über die Funktionen public.pinn_* der Datenbank.
+     Fehlt die Tabelle (018 noch nicht eingespielt), bleibt das Brett ausgeblendet und die Startseite wie bisher.
+     Inhalte von Nutzern nur über esc() (SICHERHEIT.md 3.4). Dateianhänge folgen in einer späteren Stufe. */
+  var PB_MAX = 2000;
+  var PB_SOON = 2;   /* „Wird gelöscht“: erledigt oder Löschung in höchstens 2 Tagen */
+  var PB_WARN = 3;   /* Hinweis bei Ungelesenem kurz vor dem Löschen */
+  var PB_KINDS = { pruefen: "Bitte prüfen", lesen: "Bitte lesen", frage: "Frage", info: "Zur Info", umfrage: "Umfrage" };
+  var PB_GRUPPEN = ["Trompete", "Horn", "Posaune", "Tuba", "Schlagwerk"];
+  var PB_COLS = [["ungelesen", "Nicht gelesen"], ["gelesen", "Gelesen"], ["loesch", "Wird gelöscht"]];
+  var PB_COLS_OUT = { ungelesen: "Noch nicht gelesen", gelesen: "Gelesen", loesch: "Wird gelöscht" };
+  var pinnRaw = null;
+  var pinn = [];
+  function pbEmptyDraft() { return { open: false, kind: "", to: "", text: "", due: "", proj: "", opts: false, resendOf: null, err: "" }; }
+  var pb = { view: "fuer", filter: "", open: {}, fcol: {}, snap: {}, pollFor: null, showHidden: false, rd: {}, delAsk: null, draft: pbEmptyDraft() };
+
+  function pbOn() { return !!(pinnRaw && me); }
+  /* ein Abruf je Laden: Karten mit eingebetteten Empfängern, Antworten und Stimmen (Zeilenschutz gilt für jede Tabelle) */
+  function pinnFlach(rows) {
+    var out = { k: [], e: [], a: [], s: [] };
+    rows.forEach(function (r) {
+      out.e = out.e.concat(r.pinn_empfaenger || []); out.a = out.a.concat(r.pinn_antworten || []); out.s = out.s.concat(r.pinn_stimmen || []);
+      var k = Object.assign({}, r); delete k.pinn_empfaenger; delete k.pinn_antworten; delete k.pinn_stimmen; out.k.push(k);
+    });
+    return out;
+  }
+  function buildPinn() {
+    pinn = [];
+    if (!pbOn()) return;
+    var byK = {};
+    (pinnRaw.k || []).forEach(function (k) { var c = Object.assign({}, k, { rows: [], mine: null, replies: [], votes: [] }); byK[k.id] = c; pinn.push(c); });
+    (pinnRaw.e || []).forEach(function (e) { var c = byK[e.karte_id]; if (!c) return; c.rows.push(e); if (e.member_id === me.id) c.mine = e; });
+    (pinnRaw.a || []).forEach(function (a) { var c = byK[a.karte_id]; if (c) c.replies.push(a); });
+    (pinnRaw.s || []).forEach(function (s) { var c = byK[s.karte_id]; if (c) c.votes.push(s); });
+    pinn.forEach(function (c) { c.replies.sort(function (a, b) { return a.erstellt_am < b.erstellt_am ? -1 : a.erstellt_am > b.erstellt_am ? 1 : 0; }); });
+  }
+  function pbById(id) { return pinn.filter(function (c) { return c.id === id; })[0]; }
+  function pbTime(iso) { return iso ? Date.parse(iso) : 0; }
+  function pbExpired(c) { return !!c.loeschen_am && pbTime(c.loeschen_am) <= Date.now(); }
+  function pbLive(c) { return !pbExpired(c); }
+  function pbDaysLeft(c) { return c.loeschen_am ? Math.max(0, Math.ceil((pbTime(c.loeschen_am) - Date.now()) / 864e5)) : Infinity; }
+  function pbOwn(c) { return c.von === me.id; }
+  function pbReadRow(e) { return !!(e.gelesen_am || e.erledigt_am); }
+  function pbHasRead(c) { return c.an === "privat" || !c.mine || pbReadRow(c.mine); }
+  function pbVoteOf(c, mid) { var v = c.votes.filter(function (x) { return x.member_id === mid; })[0]; return v ? v.option : -1; }
+  function pbDoneFor(c, row) {
+    if (c.art === "pruefen") return c.pruef_status === "freigegeben";
+    if (c.art === "umfrage") return pbVoteOf(c, row.member_id) >= 0 || !c.umfrage_offen;
+    if (c.an === "ensemble" && c.umfrage_id) return true;
+    return !!row.erledigt_am;
+  }
+  function pbDone(c) { if (c.an === "privat") return !!c.erledigt_am; return c.mine ? pbDoneFor(c, c.mine) : false; }
+  function pbSimple(c) { return c.art === "lesen" || c.art === "frage" || c.art === "info"; }
+  /* ungelesen wie im Chat: die Karte selbst plus neue Antworten anderer seit dem letzten Öffnen */
+  function pbUnread(c) {
+    if (!c.mine && !pbOwn(c)) return 0;
+    var n = c.mine && !pbReadRow(c.mine) ? 1 : 0;
+    var seen = pbTime(c.mine ? c.mine.gesehen_am : c.absender_gesehen_am);
+    c.replies.forEach(function (r) { if (r.von !== me.id && pbTime(r.erstellt_am) > seen) n++; });
+    return n;
+  }
+  function pbNeeds(c) {
+    if (!c.mine || pbDone(c) || c.an === "privat") return false;
+    if (c.art === "frage") return !c.replies.some(function (r) { return r.von === me.id && !r.system; });
+    if (c.art === "pruefen") return c.pruef_status === "offen";
+    if (c.art === "umfrage") return pbVoteOf(c, me.id) < 0;
+    return false;
+  }
+  function pbUnreadBy(c) { return c.rows.filter(function (e) { return !pbReadRow(e); }); }
+  function pbCol(c) {
+    if (pbUnread(c) > 0) return "ungelesen";
+    if (pbDone(c) || pbDaysLeft(c) <= PB_SOON) return "loesch";
+    return "gelesen";
+  }
+  function pbSenderCol(c) {
+    if (c.an === "privat") return pbDone(c) || pbDaysLeft(c) <= PB_SOON ? "loesch" : "gelesen";
+    if (pbUnreadBy(c).length) return "ungelesen";
+    if (pbDaysLeft(c) <= PB_SOON || (c.rows.length && c.rows.every(function (e) { return pbDoneFor(c, e); }))) return "loesch";
+    return "gelesen";
+  }
+  function pbName(id) { var m = memberById(id); return m ? m.name : "Ehemaliges Mitglied"; }
+  function pbFromLead(c) { var m = memberById(c.von); return !!(m && m.is_leitung); }
+  function pbToLabel(c) {
+    if (c.an === "privat") return "nur für dich";
+    if (c.an === "leitung") return "Leitung";
+    if (c.an === "ensemble") return pbFromLead(c) ? "ganzes Ensemble" : "ganzes Ensemble (zuerst an die Leitung)";
+    if (c.an === "register") return "Register " + c.an_register;
+    return c.an_person === me.id ? "dich" : pbName(c.an_person);
+  }
+  function pbDay(iso) { if (!iso) return ""; var d = new Date(iso.length === 10 ? iso + "T12:00:00" : iso); return WD[d.getDay()] + " " + String(d.getDate()).padStart(2, "0") + "." + String(d.getMonth() + 1).padStart(2, "0") + "."; }
+  function pbPlural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+  function pbDelLabel(c) {
+    var n = pbDaysLeft(c);
+    if (!isFinite(n)) return "bleibt, bis du sie erledigst";
+    if (n <= 0) return "gelöscht";
+    if (n === 1) return "wird morgen gelöscht";
+    return "wird gelöscht in " + n + " Tagen";
+  }
+  function pbDiffDays(iso) { return Math.round((toDate(iso) - toDate(todayIso())) / 864e5); }
+  function pbDueFor(c, done) {
+    if (!c.frist) return null;
+    var diff = pbDiffDays(c.frist);
+    if (done) return { cls: "", t: "Frist " + pbDay(c.frist) };
+    if (diff < 0) return { cls: "pb-ueber", t: "überfällig seit " + pbPlural(-diff, "Tag", "Tagen") + " (Frist " + pbDay(c.frist) + ")" };
+    if (diff === 0) return { cls: "pb-faellig", t: "fällig heute" };
+    if (diff === 1) return { cls: "pb-faellig", t: "fällig morgen" };
+    return { cls: "", t: "Frist " + pbDay(c.frist) };
+  }
+  function pbDueOut(c) {
+    if (!c.frist) return null;
+    if (c.an === "privat") return pbDueFor(c, pbDone(c));
+    var open = c.rows.filter(function (e) { return !pbDoneFor(c, e); });
+    if (!open.length) return { cls: "", t: "Frist " + pbDay(c.frist) + " · " + (c.anzahl === 1 ? "erledigt" : "alle erledigt") };
+    var base = pbDueFor(c, false);
+    var wer = c.anzahl === 1 ? "" : " – offen bei " + (open.length <= 3 ? open.map(function (e) { return pbName(e.member_id); }).join(", ") : open.length + " von " + c.anzahl);
+    return { cls: base.cls, t: base.t + wer };
+  }
+  function pbRank(c) {
+    var done = pbDone(c);
+    if (c.mine && c.mine.angepinnt) return 0;
+    if (c.frist && pbDiffDays(c.frist) < 0 && !done) return 1;
+    if (c.frist && pbDiffDays(c.frist) <= 1 && !done) return 2;
+    if (pbUnread(c)) return 3;
+    return 4;
+  }
+  function pbByRank(a, b) {
+    var ra = pbRank(a), rb = pbRank(b);
+    if (ra !== rb) return ra - rb;
+    var da = a.frist || "9999", db = b.frist || "9999";
+    if (da !== db) return da < db ? -1 : 1;
+    return a.erstellt_am < b.erstellt_am ? 1 : a.erstellt_am > b.erstellt_am ? -1 : 0;
+  }
+  function pbStatus(c) {
+    if (c.an === "privat") return "Privat" + (c.erledigt_am ? " · erledigt" : "");
+    var n = c.anzahl, r = c.rows.filter(pbReadRow).length;
+    var s = ["gesendet", n === 1 ? (r ? "gelesen" : "noch nicht gelesen") : "gelesen von " + r + "/" + n];
+    if (c.art === "pruefen") s.push(c.pruef_status === "freigegeben" ? "geprüft und freigegeben" : c.pruef_status === "rueckfrage" ? "Rückfrage" : "Prüfung offen");
+    else if (c.art === "umfrage") s.push(c.votes.length + " von " + n + " abgestimmt" + (c.umfrage_offen ? "" : " · geschlossen"));
+    else if (c.an === "ensemble" && c.umfrage_id) s.push("Umfrage geöffnet");
+    else { var d = c.rows.filter(function (e) { return e.erledigt_am; }).length; if (d) s.push(n === 1 ? "erledigt" : "erledigt " + d + "/" + n); }
+    return s.join(" · ");
+  }
+  function pbLeadMaySee(c) { return c.an === "leitung" || c.an === "ensemble" || c.an === "register"; }
+  function pbInbox() { return pinn.filter(function (c) { return pbLive(c) && (c.mine || (c.an === "privat" && pbOwn(c))); }); }
+  function pbResendList() {
+    return pinn.filter(function (c) { return pbOwn(c) && pbExpired(c) && c.an !== "privat" && c.art !== "umfrage" && pbUnreadBy(c).length; });
+  }
+  function pbMetrics() {
+    var all = pbInbox().filter(function (c) { return !(c.mine && c.mine.ausgeblendet); });
+    var unread = all.filter(function (c) { return pbUnread(c) > 0; });
+    var unans = all.filter(pbNeeds);
+    var done = all.filter(pbDone);
+    var minLeft = all.reduce(function (m, c) { return Math.min(m, pbDaysLeft(c)); }, 99);
+    var soon = all.filter(function (c) { return pbDaysLeft(c) === minLeft; });
+    var delDays = done.map(function (c) { return c.loeschen_am || ""; }).filter(Boolean).sort();
+    return { all: all, unread: unread, unans: unans, done: done, soon: soon, minLeft: minLeft, delFirst: delDays[0], delSame: delDays.length && pbDay(delDays[0]) === pbDay(delDays[delDays.length - 1]) };
+  }
+  var PB_FILTERS = {
+    unread: function (c) { return pbUnread(c) > 0; },
+    unans: pbNeeds,
+    done: pbDone,
+    soon: function (c) { return pbDaysLeft(c) === pbMetrics().minLeft; }
+  };
+  function pbTiles(m) {
+    return [
+      ["unread", "pb-t-unread", m.unread.length, m.unread.length === 1 ? "ungelesene Nachricht" : "ungelesene Nachrichten", "Grüner Punkt an der Karte"],
+      ["unans", "pb-t-unans", m.unans.length, m.unans.length === 1 ? "Nachricht nicht beantwortet" : "Nachrichten nicht beantwortet", "Fragen, Prüfungen, Umfragen"],
+      ["done", "pb-t-done", m.done.length, "erledigt", m.done.length ? (m.delFirst ? (m.delSame ? "gelöscht am " : "gelöscht ab ") + pbDay(m.delFirst) : "bleiben bis gelöscht") : "nichts erledigt"],
+      ["soon", "pb-t-soon", m.minLeft < 99 ? m.soon.length : 0, m.minLeft < 99 ? "gelöscht in " + pbPlural(m.minLeft, "Tag", "Tagen") : "bald gelöscht", "Karten nach 2 Wochen, erledigte To-dos nach 1 Tag"]
+    ];
+  }
+  var PB_CLIP = '<svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12.5l6.5-6.5a3.5 3.5 0 0 1 5 5L11 19.5a5 5 0 0 1-7-7L12 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
+  /* Dashboard oben (dunkel): Kennzahlen, Antippen filtert das Brett */
+  function pbDashboard() {
+    if (!pbOn()) return "";
+    var tiles = pbTiles(pbMetrics());
+    var rs = pbResendList();
+    return (rs.length ? '<section class="sec" aria-label="Nicht gelesen – erneut senden">' + rs.map(pbResendRow).join("") + "</section>" : "") +
+      '<section class="sec pb-dash" aria-labelledby="pb-h-ueber"><h2 class="sec-h" id="pb-h-ueber">Mein Brett<span>Antippen filtert</span></h2><div class="pb-tiles">' +
+      tiles.map(function (t) {
+        return '<button type="button" class="pb-tile ' + t[1] + '" data-action="pb-filter" data-v="' + t[0] + '" aria-pressed="' + (pb.view === "fuer" && pb.filter === t[0]) + '" aria-controls="brett">' +
+          '<span class="pb-num">' + t[2] + '</span><span class="pb-tt">' + t[3] + '</span><span class="pb-ts">' + esc(t[4]) + "</span></button>";
+      }).join("") + "</div></section>";
+  }
+
+  /* ---------- Karte: Kopf zum Aufklappen, Inhalt darunter ---------- */
+  function pbCard(c, mode) {
+    var open = !!pb.open[c.id];
+    var n = pbUnread(c), cardUnread = !!c.mine && !pbReadRow(c.mine);
+    if (open && pb.snap[c.id]) { n = pb.snap[c.id].n; cardUnread = pb.snap[c.id].cu; }
+    var di = mode === "in" ? pbDueFor(c, pbDone(c)) : pbDueOut(c);
+    var over = mode === "in" && di && di.cls === "pb-ueber";
+    var h = '<article class="pb-card pb-k-' + c.art + (open ? " is-open" : "") + (over ? " pb-ueber" : "") + '" data-card="' + c.id + '">';
+    h += '<button type="button" class="pb-head" data-action="pb-toggle" data-id="' + c.id + '" aria-expanded="' + open + '" aria-controls="pb-kb-' + c.id + '">';
+    h += '<span class="pb-top"><span class="pb-kind' + (c.an === "privat" ? " pb-todo" : "") + '">' + (c.an === "privat" ? "To-do" : PB_KINDS[c.art]) + "</span>" +
+      (c.mine && c.mine.angepinnt ? '<span class="pb-pin">Angepinnt</span>' : "") + '<span class="pb-grow"></span>' +
+      (n ? '<span class="pb-dot' + (n === 1 && cardUnread ? " solo" : "") + '">' + (n === 1 && cardUnread ? "" : '<span aria-hidden="true">' + n + "</span>") + '<span class="vh"> ' + pbPlural(n, "ungelesene Nachricht", "ungelesene Nachrichten") + "</span></span>" : "") + "</span>";
+    h += '<span class="pb-text">' + esc(c.text) + "</span>";
+    if (mode === "in") h += '<span class="pb-meta">Von ' + esc(pbOwn(c) ? "dir" : pbName(c.von)) + (c.an === "person" && c.an_person === me.id ? "" : " an " + esc(pbToLabel(c))) + " · " + pbDay(c.erstellt_am) + "</span>";
+    else if (mode === "all") h += '<span class="pb-meta">' + esc(pbName(c.von)) + " → " + esc(pbToLabel(c)) + " · " + pbDay(c.erstellt_am) + "</span>";
+    else h += '<span class="pb-meta">An ' + esc(pbToLabel(c)) + " · " + pbDay(c.erstellt_am) + "</span>";
+    if (mode !== "in" || pbOwn(c)) h += '<span class="pb-status">' + esc(pbStatus(c)) + "</span>";
+    else if (pbDone(c)) h += '<span class="pb-status pb-ok">' + (c.art === "pruefen" ? "Geprüft und freigegeben" : c.art === "umfrage" ? (pbVoteOf(c, me.id) >= 0 ? "Abgestimmt" : "Umfrage geschlossen") : c.umfrage_id ? "Umfrage geöffnet" : "Erledigt") + "</span>";
+    else if (c.art === "pruefen" && c.pruef_status === "rueckfrage") h += '<span class="pb-status">Rückfrage gestellt</span>';
+    var tags = [];
+    if (di) tags.push('<span class="' + di.cls + '">' + esc(di.t) + "</span>");
+    var pr = c.project_id && byId(c.project_id);
+    if (pr) tags.push("<span>" + esc(pr.title) + "</span>");
+    if (c.replies.length) tags.push("<span>" + pbPlural(c.replies.length, "Antwort", "Antworten") + "</span>");
+    tags.push("<span>" + pbDelLabel(c) + "</span>");
+    h += '<span class="pb-tags">' + tags.join("") + "</span>";
+    if (mode === "in" && cardUnread && pbDaysLeft(c) <= PB_WARN) h += '<span class="pb-warn">Ungelesen – ' + pbDelLabel(c) + ". Danach muss " + esc(pbName(c.von)) + " sie neu schicken.</span>";
+    if (mode === "out" && c.an !== "privat" && pbUnreadBy(c).length && pbDaysLeft(c) <= PB_WARN) h += '<span class="pb-warn">Noch nicht gelesen von ' + esc(pbUnreadBy(c).map(function (e) { return pbName(e.member_id); }).join(", ")) + " – " + pbDelLabel(c) + ".</span>";
+    h += "</button>";
+    if (open) h += '<div class="pb-body" id="pb-kb-' + c.id + '">' + pbBody(c) + "</div>";
+    else if (mode === "out") h += '<div class="pb-foot">' + pbDelBtn(c) + "</div>";
+    h += "</article>";
+    return h;
+  }
+  function pbDelBtn(c) {
+    var ask = pb.delAsk === c.id;
+    return '<button type="button" class="btn pb-danger" data-action="pb-delete" data-id="' + c.id + '" aria-label="' + (ask ? "Wirklich löschen: " : "Karte löschen: ") + esc(c.text.slice(0, 40)) + '">' + (ask ? "Wirklich löschen?" : "Löschen") + "</button>";
+  }
+
+  function pbBody(c) {
+    var rec = !!c.mine, own = pbOwn(c), h = "";
+    h += '<p class="pb-full">' + esc(c.text) + "</p>";
+    var meta = [];
+    var pr = c.project_id && byId(c.project_id);
+    if (pr) meta.push("Projekt: " + esc(pr.title));
+    meta.push(esc(pbDelLabel(c).charAt(0).toUpperCase() + pbDelLabel(c).slice(1)) + ".");
+    h += '<p class="note">' + meta.join("<br>") + "</p>";
+    if ((own || (isLead() && pbLeadMaySee(c))) && c.an !== "privat") {
+      var rd = c.rows.filter(pbReadRow), ur = pbUnreadBy(c);
+      h += '<div class="pb-panel"><p class="pb-lbl">Stand</p><p class="pb-status">' + esc(pbStatus(c)) + "</p>" +
+        (c.anzahl > 1 ? '<p class="note">Gelesen: ' + (rd.length ? esc(rd.map(function (e) { return pbName(e.member_id); }).join(", ")) : "noch niemand") +
+          (ur.length ? "<br>Noch nicht: " + esc(ur.map(function (e) { return pbName(e.member_id); }).join(", ")) : "") + "</p>" : "") + "</div>";
+    }
+    if (c.art === "pruefen") {
+      h += '<div class="pb-panel"><p class="pb-lbl">Prüfung</p><p class="pb-big ' + (c.pruef_status === "freigegeben" ? "pb-ok" : c.pruef_status === "rueckfrage" ? "pb-rf" : "") + '">' +
+        (c.pruef_status === "freigegeben" ? "Geprüft und freigegeben" + (c.geprueft_von ? " von " + esc(pbName(c.geprueft_von)) : "") : c.pruef_status === "rueckfrage" ? "Rückfrage – wartet auf Antwort" : "Offen – noch nicht geprüft") + "</p></div>";
+    }
+    if (c.an === "ensemble" && !pbFromLead(c) && c.art !== "umfrage") {
+      h += '<p class="pb-hint">' + (c.umfrage_id ? "Die Leitung hat daraus eine Umfrage ans Ensemble gemacht." : "Diese Frage ans ganze Ensemble liegt zuerst bei der Leitung.") + "</p>";
+    }
+    if (c.art === "umfrage") {
+      var mine = pbVoteOf(c, me.id), total = c.votes.length, opts = c.umfrage_optionen || [];
+      var showRes = mine >= 0 || own || (isLead() && pbLeadMaySee(c)) || !c.umfrage_offen;
+      h += '<section class="pb-poll" aria-label="Umfrage"><p class="pb-lbl">' + (c.umfrage_offen ? "Umfrage · offen" : "Umfrage · geschlossen") + "</p>";
+      if (rec && c.umfrage_offen && pbLive(c)) {
+        h += '<div class="pb-opts" role="group" aria-label="Deine Stimme">' + opts.map(function (o, i) {
+          return '<button type="button" class="btn pb-opt" data-action="pb-vote" data-id="' + c.id + '" data-v="' + i + '" aria-pressed="' + (mine === i) + '"><span>' + esc(o) + "</span><span>" + (mine === i ? "Deine Stimme" : "Abstimmen") + "</span></button>";
+        }).join("") + "</div>";
+      }
+      if (showRes) {
+        h += '<div class="pb-poll"><p class="pb-lbl">Ergebnis · ' + pbPlural(total, "Stimme", "Stimmen") + " von " + c.anzahl + "</p>" + opts.map(function (o, i) {
+          var k = c.votes.filter(function (v) { return v.option === i; }).length, pct = total ? Math.round(k * 100 / total) : 0;
+          return '<div class="pb-res"><b>' + esc(o) + "</b><span>" + k + " · " + pct + ' %</span></div><progress class="pb-bar" max="100" value="' + pct + '">' + pct + " %</progress>";
+        }).join("") + "</div>";
+      } else h += '<p class="note">Das Ergebnis siehst du nach deiner Stimme.</p>';
+      h += "</section>";
+    }
+    if (pbLive(c)) {
+      if ((rec && pbSimple(c) && !(c.an === "ensemble" && c.umfrage_id)) || (c.an === "privat" && own)) {
+        var dn = pbDone(c);
+        h += '<div class="fld"><span class="pb-lbl" id="pb-st-' + c.id + '">Status · ' + (dn ? "erledigt" : "offen") + '</span><div class="btns" role="group" aria-labelledby="pb-st-' + c.id + '">' +
+          (dn ? '<button type="button" class="btn pb-wide" data-action="pb-done" data-id="' + c.id + '" data-v="0">Erledigt ✓ – zurücknehmen</button>'
+              : '<button type="button" class="btn primary pb-wide" data-action="pb-done" data-id="' + c.id + '" data-v="1">Erledigt</button>') +
+          '</div><p class="note">' + (c.an === "privat" ? "Erledigte To-dos werden nach 1 Tag gelöscht." : "Erledigte Karten liegen unter „Wird gelöscht“.") + "</p></div>";
+      }
+      var b = [];
+      if (rec && c.art === "pruefen" && c.pruef_status !== "freigegeben") {
+        b.push('<button type="button" class="btn primary pb-wide" data-action="pb-approve" data-id="' + c.id + '">Geprüft – freigeben</button>');
+        b.push('<button type="button" class="btn pb-wide" data-action="pb-query" data-id="' + c.id + '">Rückfrage stellen</button>');
+      }
+      if (rec && isLead() && c.an === "ensemble" && !pbFromLead(c) && c.art !== "umfrage" && !c.umfrage_id && pb.pollFor !== c.id) b.push('<button type="button" class="btn primary pb-wide" data-action="pb-pollform" data-id="' + c.id + '">Umfrage ans Ensemble öffnen</button>');
+      if (c.art === "umfrage" && c.umfrage_offen && (own || isLead())) b.push('<button type="button" class="btn pb-wide" data-action="pb-closepoll" data-id="' + c.id + '">Umfrage schließen</button>');
+      if (rec && c.an !== "privat") {
+        b.push('<button type="button" class="btn pb-quiet" data-action="pb-pin" data-id="' + c.id + '">' + (c.mine.angepinnt ? "Nicht mehr anpinnen" : "Anpinnen") + "</button>");
+        b.push('<button type="button" class="btn pb-quiet" data-action="pb-hide" data-id="' + c.id + '">' + (c.mine.ausgeblendet ? "Wieder einblenden" : "Ausblenden") + "</button>");
+      }
+      if (own) b.push(pbDelBtn(c));
+      if (b.length) h += '<div class="btns">' + b.join("") + "</div>";
+      if (pb.pollFor === c.id) h += pbPollForm(c);
+    }
+    if (c.an !== "privat") {
+      h += '<section class="pb-chat" aria-label="Verlauf"><p class="pb-lbl">Verlauf · ' + c.replies.length + "</p>" +
+        (c.replies.length ? c.replies.map(function (r) {
+          if (r.system) return '<div class="pb-msg pb-sys"><p>' + esc(r.text) + '</p><span class="pb-when">' + pbDay(r.erstellt_am) + "</span></div>";
+          return '<div class="pb-msg' + (r.von === me.id ? " pb-mine" : "") + '"><b>' + esc(r.von === me.id ? "Du" : pbName(r.von)) + "</b><p>" + esc(r.text) + '</p><span class="pb-when">' + pbDay(r.erstellt_am) + "</span></div>";
+        }).join("") : '<p class="note">Noch keine Antworten.</p>') + "</section>";
+      if ((rec || own) && pbLive(c)) {
+        var v = pb.rd[c.id] || "";
+        h += '<form class="pb-reply" data-id="' + c.id + '" novalidate><div class="fld"><label for="pb-r-' + c.id + '">Antworten</label>' +
+          '<div class="pb-row"><textarea id="pb-r-' + c.id + '" rows="1" maxlength="' + PB_MAX + '" aria-describedby="pb-r-' + c.id + '-n" placeholder="Deine Antwort …">' + esc(v) + "</textarea>" +
+          '<button type="submit" class="btn primary">Senden</button></div><p class="pb-count" id="pb-r-' + c.id + '-n">' + v.length + " / " + PB_MAX + " Zeichen</p></div>" +
+          '<p class="form-error" id="pb-r-' + c.id + '-err" role="alert" hidden></p></form>';
+      }
+    }
+    return h;
+  }
+  function pbPollForm(c) {
+    var id = c.id;
+    return '<form class="pb-pform" data-id="' + id + '" novalidate><p class="pb-lbl">Umfrage ans Ensemble</p>' +
+      '<div class="fld"><label for="pb-pq-' + id + '">Frage</label><textarea id="pb-pq-' + id + '" rows="2" maxlength="' + PB_MAX + '">' + esc(c.text) + "</textarea></div>" +
+      ["Ja", "Nein", "", ""].map(function (o, i) { return '<div class="fld"><label for="pb-po' + i + "-" + id + '">Antwort ' + (i + 1) + (i > 1 ? " (optional)" : "") + '</label><input type="text" id="pb-po' + i + "-" + id + '" maxlength="120" value="' + esc(o) + '"></div>'; }).join("") +
+      '<p class="form-error" id="pb-pe-' + id + '" role="alert" hidden></p><div class="btns"><button type="submit" class="btn primary pb-wide">Umfrage öffnen</button><button type="button" class="btn" data-action="pb-pollcancel" data-id="' + id + '">Abbrechen</button></div>' +
+      '<p class="note">Geht an alle im Ensemble. Das Ergebnis sieht jede Person nach ihrer Stimme.</p></form>';
+  }
+  function pbResendRow(c) {
+    return '<div class="pb-rrow"><span><b>Nicht gelesen – erneut senden</b><span class="pb-sub">' + esc(PB_KINDS[c.art]) + " an " + esc(pbToLabel(c)) + " vom " + pbDay(c.erstellt_am) + ": „" + esc(c.text) + "“</span>" +
+      '<span class="pb-sub">Nicht gelesen von ' + esc(pbUnreadBy(c).map(function (e) { return pbName(e.member_id); }).join(", ")) + ". Die Karte wurde nach 2 Wochen gelöscht.</span></span>" +
+      '<div class="btns"><button type="button" class="btn primary pb-wide" data-action="pb-resend" data-id="' + c.id + '">Erneut senden</button><button type="button" class="btn" data-action="pb-dismiss" data-id="' + c.id + '">Verwerfen</button></div></div>';
+  }
+
+  /* ---------- Anheften: Eingabeleiste ---------- */
+  function pbToHint() {
+    var v = pb.draft.to, k = pb.draft.kind;
+    if (v === "e" && !isLead()) return "Geht zuerst an die gesamte Leitung. Sie kann daraus eine Umfrage ans Ensemble machen.";
+    if (v === "e") return "Geht direkt an alle im Ensemble.";
+    if (v === "m") return "Nur du siehst diese Karte. Private To-dos bleiben, bis du sie erledigst, und werden einen Tag danach gelöscht.";
+    if (k === "pruefen" && !v) return "Rechnungen prüft Gaspard (Leitung, Finanzen): bei „Personen“ auswählen.";
+    var ids = pbTargets(v);
+    if (ids) return ids.length ? "Geht an " + ids.map(function (m) { return m.name; }).join(", ") + "." : "Niemand ist für diese Auswahl freigeschaltet.";
+    return "";
+  }
+  /* Vorschau der Empfänger wie private.pinn_empfaenger_ids (018) */
+  function pbTargets(v) {
+    if (!v || v === "m") return null;
+    var act = members.filter(function (m) { return m.active && m.id !== me.id; });
+    if (v === "l" || (v === "e" && !isLead())) return act.filter(function (m) { return m.is_leitung; });
+    if (v === "e") return act;
+    if (v.indexOf("r:") === 0) return act.filter(function (m) { return gruppe(m.register) === v.slice(2); });
+    if (v.indexOf("p:") === 0) return act.filter(function (m) { return m.id === v.slice(2); });
+    return null;
+  }
+  function pbComposer() {
+    var d = pb.draft;
+    if (!d.open) {
+      var hasDraft = !!(d.kind || d.text || d.to);
+      return '<div class="pb-composer pb-closed"><button type="button" class="btn primary" data-action="pb-copen" aria-expanded="false" aria-controls="pb-form">' + (hasDraft ? "Entwurf weiter bearbeiten" : "+ Neue Karte anheften") + "</button></div>";
+    }
+    var h = '<form class="pb-composer" id="pb-form" aria-labelledby="pb-c-h" novalidate><h3 class="pb-lbl" id="pb-c-h">Anheften</h3>';
+    if (d.resendOf) h += '<p class="pb-hint">Erneut senden: Text und Empfänger sind übernommen.</p>';
+    h += '<div class="pb-kinds" role="group" aria-label="Art der Karte">' + [["pruefen", "Bitte prüfen"], ["lesen", "Bitte lesen"], ["frage", "Frage"], ["info", "Zur Info"]].map(function (x) {
+      return '<button type="button" class="pb-kchip" data-action="pb-ckind" data-v="' + x[0] + '" aria-pressed="' + (d.kind === x[0]) + '">' + x[1] + "</button>";
+    }).join("") + "</div>";
+    function opt(v, t) { return '<option value="' + esc(v) + '"' + (d.to === v ? " selected" : "") + ">" + esc(t) + "</option>"; }
+    var people = members.filter(function (m) { return m.active && m.id !== me.id; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    h += '<div class="fld"><label for="pb-to">An</label><select id="pb-to"><option value="">Bitte wählen</option>' +
+      '<optgroup label="Gruppen">' + opt("l", "Leitung (alle)") + opt("e", isLead() ? "Ganzes Ensemble" : "Ganzes Ensemble – geht zuerst an die Leitung") + opt("m", "Nur für mich (privates To-do)") + "</optgroup>" +
+      '<optgroup label="Register">' + PB_GRUPPEN.map(function (r) { return opt("r:" + r, "Register " + r); }).join("") + "</optgroup>" +
+      '<optgroup label="Personen">' + people.map(function (m) { return opt("p:" + m.id, m.name + " · " + (m.is_leitung ? "Leitung" : (gruppe(m.register) || m.register || "ohne Register"))); }).join("") + "</optgroup>" +
+      '</select><p class="note" id="pb-to-hint">' + esc(pbToHint()) + "</p></div>";
+    h += '<div class="fld"><label for="pb-text">Nachricht</label><div class="pb-row"><textarea id="pb-text" rows="2" maxlength="' + PB_MAX + '" aria-describedby="pb-text-n" placeholder="Was soll jemand wissen oder tun?">' + esc(d.text) + "</textarea>" +
+      '<button type="submit" class="btn primary">Anheften</button></div><p class="pb-count" id="pb-text-n">' + d.text.length + " / " + PB_MAX + " Zeichen</p></div>";
+    h += '<div class="btns"><button type="button" class="btn pb-quiet" data-action="pb-copts" aria-expanded="' + d.opts + '" aria-controls="pb-opts">' + (d.opts ? "Weniger Optionen" : "Frist, Projekt") + "</button>" +
+      (d.kind || d.text || d.to ? '<button type="button" class="btn pb-quiet" data-action="pb-cclear">Verwerfen</button>' : "") +
+      '<button type="button" class="btn pb-quiet" data-action="pb-cclose" aria-expanded="true" aria-controls="pb-form">Zuklappen</button></div>';
+    if (d.opts) {
+      var projs = upcoming().filter(function (p) { return !archived(p); });
+      h += '<div class="pb-opts-box" id="pb-opts"><div class="fld"><label for="pb-due">Frist (optional)</label><input type="date" id="pb-due" min="' + todayIso() + '" value="' + esc(d.due) + '"></div>' +
+        '<div class="fld"><label for="pb-proj">Projekt (optional)</label><select id="pb-proj"><option value="">Ohne Projekt</option>' +
+        projs.map(function (p) { return '<option value="' + esc(p.id) + '"' + (d.proj === p.id ? " selected" : "") + ">" + esc(p.title) + "</option>"; }).join("") + "</select></div>" +
+        '<p class="note">Dateien anhängen folgt in einer späteren Stufe.</p></div>';
+    }
+    h += '<p class="form-error" id="pb-err" role="alert" tabindex="-1"' + (d.err ? "" : " hidden") + ">" + esc(d.err) + "</p></form>";
+    return h;
+  }
+
+  /* ---------- Brett (hell): Ansichten Für mich · Gesendet · Ensemble (Leitung) ---------- */
+  function pbBoard(list, mode) {
+    var out = mode === "out", byCol = { ungelesen: [], gelesen: [], loesch: [] };
+    list.forEach(function (c) { byCol[pb.open[c.id] && pb.fcol[c.id] ? pb.fcol[c.id] : (out ? pbSenderCol(c) : pbCol(c))].push(c); });
+    var label = function (s) { return out ? PB_COLS_OUT[s[0]] : s[1]; };
+    var empty = { ungelesen: "Alles gelesen.", gelesen: out ? "Noch nichts gelesen." : "Nichts weiter.", loesch: "Nichts wird bald gelöscht." };
+    return '<div class="pb-colnav" role="group" aria-label="Zu Spalte springen">' + PB_COLS.map(function (s) {
+      return '<button type="button" class="btn pb-quiet" data-action="pb-gocol" data-v="' + s[0] + '">' + label(s) + ' <span class="pb-n">' + byCol[s[0]].length + "</span></button>";
+    }).join("") + "</div>" +
+      '<div class="pb-cols" id="pb-cols">' + PB_COLS.map(function (s) {
+        var cs = byCol[s[0]];
+        return '<section class="pb-col" id="pb-col-' + s[0] + '" data-col="' + s[0] + '" aria-labelledby="pb-ch-' + s[0] + '"><h3 class="pb-col-h" id="pb-ch-' + s[0] + '" tabindex="-1">' + label(s) + ' <span class="pb-n">' + cs.length + "</span></h3>" +
+          (cs.length ? cs.map(function (c) { return pbCard(c, mode); }).join("") : '<p class="pb-empty">' + empty[s[0]] + "</p>") + "</section>";
+      }).join("") + "</div>";
+  }
+  function pbSection() {
+    if (!pbOn()) return "";
+    var views = [["fuer", "Für mich"], ["gesendet", "Gesendet"]];
+    if (isLead()) views.push(["ensemble", "Ensemble"]);
+    if (pb.view === "ensemble" && !isLead()) pb.view = "fuer";
+    var outUnread = pinn.filter(function (c) { return pbOwn(c) && pbLive(c) && pbUnread(c) > 0; }).length;
+    var h = '<section class="sec pb-hell" id="brett" aria-labelledby="pb-h-board"><h2 class="pb-big-h" id="pb-h-board">Nachrichten</h2>' +
+      '<div class="pb-views" role="group" aria-label="Ansicht">' + views.map(function (v) {
+        var n = v[0] === "gesendet" ? outUnread : 0;
+        return '<button type="button" class="pb-vbtn" data-action="pb-view" data-v="' + v[0] + '" aria-pressed="' + (pb.view === v[0]) + '">' + v[1] +
+          (n ? ' <span class="pb-n"><span aria-hidden="true">' + n + '</span><span class="vh"> ungelesen</span></span>' : "") + "</button>";
+      }).join("") + "</div>";
+    if (pb.view === "gesendet") h += pbScreenOut();
+    else if (pb.view === "ensemble") h += pbScreenEnsemble();
+    else h += pbScreenIn();
+    h += "</section>";
+    return h;
+  }
+  function pbScreenIn() {
+    var all = pbInbox();
+    var hidden = all.filter(function (c) { return c.mine && c.mine.ausgeblendet; });
+    var list = all.filter(function (c) { return pb.showHidden || !(c.mine && c.mine.ausgeblendet); })
+      .filter(function (c) { return !pb.filter || PB_FILTERS[pb.filter](c) || pb.open[c.id]; });
+    list.sort(pbByRank);
+    var h = pbComposer();
+    if (pb.filter) {
+      var t = pbTiles(pbMetrics()).filter(function (x) { return x[0] === pb.filter; })[0];
+      h += '<p class="pb-fbar" role="status"><span>Gefiltert: <b>' + t[2] + " " + t[3] + '</b></span><button type="button" class="pb-link" data-action="pb-filter" data-v="">Filter aufheben</button></p>';
+    }
+    h += pbBoard(list, "in");
+    if (hidden.length) h += '<button type="button" class="pb-link" data-action="pb-showhidden">' + (pb.showHidden ? "Ausgeblendete verbergen" : "Ausgeblendete anzeigen (" + hidden.length + ")") + "</button>";
+    h += '<p class="note">Spalten nach Lesestand: nicht gelesen, gelesen, wird gelöscht. Erledigt markierst du in der aufgeklappten Karte. Karten und Antworten werden nach 2 Wochen gelöscht.</p>';
+    return h;
+  }
+  function pbScreenOut() {
+    var mine = pinn.filter(function (c) { return pbOwn(c) && pbLive(c); }).sort(function (a, b) { return a.erstellt_am < b.erstellt_am ? 1 : -1; });
+    var rs = pbResendList();
+    var h = rs.length ? '<div class="list">' + rs.map(pbResendRow).join("") + "</div>" : "";
+    h += mine.length ? pbBoard(mine, "out") : '<p class="note">Du hast nichts angeheftet, das noch aufbewahrt wird.</p>';
+    h += '<p class="note">Eigene Karten kannst du jederzeit löschen. Nach 2 Wochen werden Karten automatisch gelöscht.</p>';
+    return h;
+  }
+  function pbScreenEnsemble() {
+    var qs = pinn.filter(function (c) { return pbLive(c) && c.an === "ensemble" && !pbFromLead(c) && c.art !== "umfrage" && !c.umfrage_id; });
+    var polls = pinn.filter(function (c) { return pbLive(c) && c.art === "umfrage" && c.umfrage_offen; });
+    var open = pinn.filter(function (c) {
+      return pbLive(c) && pbLeadMaySee(c) && c.art !== "umfrage" && qs.indexOf(c) < 0 && !(c.an === "ensemble" && c.umfrage_id) && c.rows.some(function (e) { return !e.erledigt_am; });
+    }).sort(function (a, b) { return (a.frist || "9999") < (b.frist || "9999") ? -1 : 1; });
+    function block(title, list, emptyText, note) {
+      return '<h3 class="pb-lbl pb-block-h">' + title + " · " + list.length + "</h3>" + (note ? '<p class="note">' + note + "</p>" : "") +
+        (list.length ? '<div class="list">' + list.map(function (c) { return pbCard(c, "all"); }).join("") + "</div>" : '<p class="note">' + emptyText + "</p>");
+    }
+    return block("Fragen ans Ensemble", qs, "Keine offenen Fragen.", "Fragen ans ganze Ensemble landen zuerst hier bei der Leitung. Ihr könnt antworten oder daraus eine Umfrage machen.") +
+      block("Offene Umfragen", polls, "Keine offenen Umfragen.") +
+      block("Offene Karten an Leitung, Register und Ensemble", open, "Alles erledigt.", "Nur für die Leitung. Karten von Person zu Person und private To-dos sind nicht dabei.");
+  }
+
+  /* ---------- Aktionen ---------- */
+  function pbRpc(fn, args) {
+    return sb.rpc(fn, args).then(function (r) {
+      if (r.error) { var e = new Error(r.error.message); var m = /^Pinnboard: (.*)$/.exec(r.error.message || ""); if (m) e.tpbText = m[1]; throw e; }
+      return r.data;
+    });
+  }
+  function pbFocus(sel) { setTimeout(function () { var el = document.querySelector(sel); if (el) { try { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest" }); } catch (e) { /* egal */ } } }, 0); }
+  /* aufgeklappt = gelesen (wie im Chat): sofort auf dem Gerät, im Hintergrund in der Datenbank */
+  function pbMarkSeen(c) {
+    var now = new Date().toISOString(), need = false;
+    if (c.mine) {
+      need = !pbReadRow(c.mine) || pbUnread(c) > 0;
+      (pinnRaw.e || []).forEach(function (e) { if (e.karte_id === c.id && e.member_id === me.id) { if (!e.gelesen_am) e.gelesen_am = now; e.gesehen_am = now; } });
+    } else if (pbOwn(c)) {
+      need = pbUnread(c) > 0;
+      (pinnRaw.k || []).forEach(function (k) { if (k.id === c.id) k.absender_gesehen_am = now; });
+    }
+    buildPinn();
+    if (need && !offline && navigator.onLine && pbLive(c)) pbRpc("pinn_gelesen", { p_karte: c.id }).catch(function () { /* nächstes Laden zeigt den Stand */ });
+  }
+  function pbToggle(id) {
+    var c = pbById(id);
+    if (!c) return;
+    if (pb.open[id]) {
+      delete pb.open[id]; delete pb.fcol[id]; delete pb.snap[id]; if (pb.pollFor === id) pb.pollFor = null;
+      render(); pbFocus('[data-action="pb-toggle"][data-id="' + id + '"]');
+      return;
+    }
+    pb.fcol[id] = pb.view === "gesendet" ? pbSenderCol(c) : pbCol(c);
+    pb.snap[id] = { n: pbUnread(c), cu: !!c.mine && !pbReadRow(c.mine) };
+    pb.open[id] = true;
+    pbMarkSeen(c);
+    render();
+  }
+  async function pbSubmitCompose() {
+    var d = pb.draft;
+    var ta = $("#pb-text"); d.text = ta ? ta.value.trim() : d.text;
+    var err = "";
+    if (!d.kind) err = "Wähle die Art der Karte.";
+    else if (!d.to) err = "Wähle, an wen die Karte geht.";
+    else if (!d.text) err = "Schreib eine Nachricht.";
+    else if (d.due && d.due < todayIso()) err = "Die Frist liegt in der Vergangenheit.";
+    else if (pbTargets(d.to) && !pbTargets(d.to).length) err = "Niemand ist für diese Auswahl freigeschaltet.";
+    if (err) { d.err = err; render(); pbFocus("#pb-err"); return; }
+    var an = d.to === "m" ? "privat" : d.to === "l" ? "leitung" : d.to === "e" ? "ensemble" : d.to.indexOf("r:") === 0 ? "register" : "person";
+    var args = { p_an: an, p_art: d.kind, p_text: d.text, p_an_person: an === "person" ? d.to.slice(2) : null, p_an_register: an === "register" ? d.to.slice(2) : null,
+      p_frist: d.due || null, p_project: d.proj || null };
+    var label = an === "privat" ? "dich (privat)" : d.to === "l" ? "die Leitung" : d.to === "e" ? (isLead() ? "das ganze Ensemble" : "die Leitung (Frage ans Ensemble)") : an === "register" ? "Register " + args.p_an_register : pbName(args.p_an_person);
+    var old = d.resendOf;
+    var ok = false;
+    await run(async function () {
+      var id = await pbRpc("pinn_anheften", args);
+      ok = true;
+      if (an !== "privat") notify({ art: "pinn", karte_id: id });
+      if (old) await sb.from("pinn_karten").delete().eq("id", old).then(chk);
+    }, "Angeheftet an " + label + (an === "privat" ? "." : ". Stand unter „Gesendet“."));
+    if (ok) { pb.draft = pbEmptyDraft(); render(); pbFocus('[data-action="pb-copen"]'); }
+  }
+  async function pbSubmitReply(f) {
+    var id = f.getAttribute("data-id"), c = pbById(id), ta = $("#pb-r-" + id), txt = ta ? ta.value.trim() : "";
+    if (!c) return;
+    if (!txt) { var er = $("#pb-r-" + id + "-err"); er.textContent = "Schreib zuerst eine Antwort."; er.hidden = false; ta.focus(); return; }
+    var ok = false;
+    await run(async function () { await pbRpc("pinn_antwort", { p_karte: id, p_text: txt }); ok = true; notify({ art: "pinn", karte_id: id, antwort: true }); }, "Antwort gesendet.");
+    if (ok) { delete pb.rd[id]; render(); pbFocus("#pb-r-" + id); }
+  }
+  async function pbSubmitPoll(f) {
+    var id = f.getAttribute("data-id");
+    var q = ($("#pb-pq-" + id).value || "").trim();
+    var opts = [0, 1, 2, 3].map(function (i) { return ($("#pb-po" + i + "-" + id).value || "").trim(); }).filter(Boolean);
+    var e = $("#pb-pe-" + id);
+    if (!q || opts.length < 2) { e.textContent = "Frage und mindestens zwei Antworten eintragen."; e.hidden = false; return; }
+    var ok = false;
+    await run(async function () { var pid = await pbRpc("pinn_umfrage_oeffnen", { p_quelle: id, p_frage: q, p_optionen: opts }); ok = true; notify({ art: "pinn", karte_id: pid }); }, "Umfrage ans Ensemble geöffnet.");
+    if (ok) { pb.pollFor = null; render(); pbFocus('[data-action="pb-toggle"][data-id="' + id + '"]'); }
+  }
+  function pbAct(a, el) {
+    var id = el.getAttribute("data-id"), v = el.getAttribute("data-v"), c = id ? pbById(id) : null, d = pb.draft;
+    if (a !== "pb-delete") pb.delAsk = null;
+    function keepText() { var t = $("#pb-text"); if (t) d.text = t.value; }
+    switch (a) {
+      case "pb-view": pb.view = v; pb.open = {}; pb.fcol = {}; pb.snap = {}; pb.pollFor = null; pb.filter = ""; render(); return;
+      case "pb-filter":
+        pb.view = "fuer"; pb.filter = pb.filter === v ? "" : v; pb.open = {}; pb.fcol = {}; pb.snap = {}; pb.pollFor = null; render();
+        if (pb.filter) { var b = $("#brett"); if (b) b.scrollIntoView({ block: "start" }); }
+        return;
+      case "pb-showhidden": pb.showHidden = !pb.showHidden; render(); return;
+      case "pb-gocol": { var col = $("#pb-col-" + v); if (!col) return; col.scrollIntoView({ block: "nearest", inline: "start" }); $("#pb-ch-" + v).focus({ preventScroll: true }); return; }
+      case "pb-toggle": pbToggle(id); return;
+      case "pb-copen": d.open = true; render(); pbFocus('[data-action="pb-ckind"]'); return;
+      case "pb-cclose": keepText(); d.open = false; render(); pbFocus('[data-action="pb-copen"]'); return;
+      case "pb-cclear": pb.draft = pbEmptyDraft(); pb.draft.open = true; render(); pbFocus('[data-action="pb-ckind"]'); return;
+      case "pb-copts": keepText(); d.opts = !d.opts; render(); return;
+      case "pb-ckind": keepText(); d.kind = v; d.err = ""; if (v === "pruefen") d.opts = true; render(); return;
+      case "pb-pollform": pb.pollFor = id; render(); pbFocus("#pb-pq-" + id); return;
+      case "pb-pollcancel": pb.pollFor = null; render(); pbFocus('[data-action="pb-toggle"][data-id="' + id + '"]'); return;
+      case "pb-resend":
+        if (!c) return;
+        pb.view = "fuer"; pb.filter = "";
+        pb.draft = { open: true, kind: c.art, to: c.an === "privat" ? "m" : c.an === "leitung" ? "l" : c.an === "ensemble" ? "e" : c.an === "register" ? "r:" + c.an_register : "p:" + c.an_person,
+          text: c.text, due: "", proj: c.project_id || "", opts: false, resendOf: c.id, err: "" };
+        render(); var br = $("#brett"); if (br) br.scrollIntoView({ block: "start" }); pbFocus("#pb-text"); return;
+    }
+    if (!c) return;
+    /* ab hier: Schreiben in die Datenbank (Funktionen der Migration 018) */
+    if (a === "pb-done") {
+      delete pb.fcol[id];
+      run(function () { return pbRpc("pinn_erledigt", { p_karte: id, p_erledigt: v === "1" }); }, v === "1" ? (c.an === "privat" ? "Erledigt – wird nach 1 Tag gelöscht." : "Erledigt – liegt jetzt unter „Wird gelöscht“.") : "Wieder offen.");
+    } else if (a === "pb-approve") {
+      delete pb.fcol[id];
+      run(function () { return pbRpc("pinn_pruefen", { p_karte: id, p_freigeben: true, p_text: null }); }, "Geprüft und freigegeben. " + pbName(c.von) + " sieht den Stand.");
+    } else if (a === "pb-query") {
+      var ta = $("#pb-r-" + id), txt = ta ? ta.value.trim() : "";
+      if (!txt) { var er = $("#pb-r-" + id + "-err"); if (er) { er.textContent = "Schreib in „Antworten“ kurz, was fehlt, und tippe dann noch einmal auf „Rückfrage stellen“."; er.hidden = false; } if (ta) ta.focus(); return; }
+      delete pb.fcol[id];
+      run(async function () { await pbRpc("pinn_pruefen", { p_karte: id, p_freigeben: false, p_text: txt }); delete pb.rd[id]; notify({ art: "pinn", karte_id: id, antwort: true }); }, "Rückfrage an " + pbName(c.von) + " gestellt.");
+    } else if (a === "pb-vote") {
+      delete pb.fcol[id];
+      run(function () { return pbRpc("pinn_abstimmen", { p_karte: id, p_option: parseInt(v, 10) }); }, "Stimme gespeichert.");
+    } else if (a === "pb-closepoll") {
+      run(function () { return pbRpc("pinn_umfrage_schliessen", { p_karte: id }); }, "Umfrage geschlossen.");
+    } else if (a === "pb-pin") {
+      run(function () { return pbRpc("pinn_markieren", { p_karte: id, p_angepinnt: !c.mine.angepinnt, p_ausgeblendet: null }); }, c.mine.angepinnt ? "Nicht mehr angepinnt." : "Angepinnt.");
+    } else if (a === "pb-hide") {
+      var hide = !c.mine.ausgeblendet;
+      if (hide) { delete pb.open[id]; delete pb.fcol[id]; }
+      run(function () { return pbRpc("pinn_markieren", { p_karte: id, p_angepinnt: null, p_ausgeblendet: hide }); }, hide ? "Ausgeblendet. Unten unter „Ausgeblendete anzeigen“ holst du sie zurück." : "Wieder eingeblendet.");
+    } else if (a === "pb-delete" || a === "pb-dismiss") {
+      if (!pbOwn(c)) return;
+      if (a === "pb-delete" && pb.delAsk !== id) { pb.delAsk = id; render(); pbFocus('[data-action="pb-delete"][data-id="' + id + '"]'); return; }
+      pb.delAsk = null; delete pb.open[id]; delete pb.fcol[id];
+      run(function () { return sb.from("pinn_karten").delete().eq("id", id).then(chk); }, a === "pb-dismiss" ? "Verworfen." : "Karte gelöscht.");
+    }
+  }
+
   /* ---------- Push-Nachrichten ---------- */
   function pushSupported() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
   function b64ToBytes(s) {
@@ -860,6 +1449,7 @@
   function applyHash(h) {
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* egal */ }
     if (h === "#lesen") { ui.tab = "start"; ui.pid = null; ui.view = null; }
+    else if (h === "#brett") { ui.tab = "start"; ui.pid = null; ui.view = null; pb.view = "fuer"; pb.filter = ""; }
     else if (h === "#infos") { ui.tab = "infos"; ui.pid = null; ui.view = null; }
     else if (/^#p=/.test(h)) { var pid = h.slice(3); if (byId(pid)) { enterSub(); ui.pid = pid; ui.view = null; } }
   }
@@ -1217,6 +1807,7 @@
       : screenStart();
     $("#app").innerHTML = top + '<main class="screen">' + body + "</main>";
     var badge = lead ? openSeatsTotal() : myOpen().length;
+    var pbBadge = pbOn() ? pbMetrics().unread.length + pbResendList().length : 0;
     var tabs = TABS.filter(function (t) { return lead || !t[3]; });
     var bar = $("#tabbar");
     bar.hidden = false;
@@ -1226,7 +1817,8 @@
       var cur = ui.tab === t[0];
       return '<button type="button" class="tab" data-action="tab" data-v="' + t[0] + '"' + (cur ? ' aria-current="page"' : "") + ">" +
         '<svg viewBox="0 0 24 24" aria-hidden="true">' + t[2] + "</svg>" + label +
-        (t[0] === "meine" && badge ? '<span class="badge">' + badge + "</span>" : "") + "</button>";
+        (t[0] === "meine" && badge ? '<span class="badge">' + badge + "</span>" : "") +
+        (t[0] === "start" && pbBadge ? '<span class="badge pb-badge"><span aria-hidden="true">' + pbBadge + '</span><span class="vh">, ' + pbBadge + " ungelesen</span></span>" : "") + "</button>";
     }).join("");
   }
 
@@ -1751,6 +2343,7 @@
         me = null; phase = "login";
         login = { step: "email", email: "", error: "", info: "", cooldownUntil: 0 };
         ui.tab = "start"; ui.pid = null; ui.view = null; inSub = false;
+        pinnRaw = null; pinn = []; pb = { view: "fuer", filter: "", open: {}, fcol: {}, snap: {}, pollFor: null, showHidden: false, rd: {}, delAsk: null, draft: pbEmptyDraft() };
         saveUi();
         render();
       });
@@ -1759,11 +2352,12 @@
     if (a === "reload") { loadAll(); return; }
     if (a === "close") { closeSheet(); return; }
     if (phase !== "app") return;
-    if (busy && ["tab", "open", "back", "sparte", "tool", "plan", "members", "filter", "fs", "doc", "doc-open"].indexOf(a) < 0) {
+    if (busy && ["tab", "open", "back", "sparte", "tool", "plan", "members", "filter", "fs", "doc", "doc-open", "pb-toggle", "pb-view", "pb-filter", "pb-gocol", "pb-showhidden"].indexOf(a) < 0) {
       toast("Einen Moment bitte, es wird noch gespeichert …");
       return;
     }
 
+    if (a.indexOf("pb-") === 0) { if (pbOn()) pbAct(a, el); return; }
     if (a === "tab") { leaveSub(); ui.tab = v; scrollTop = true; }
     else if (a === "open" && p) { enterSub(); ui.pid = p.id; ui.view = null; scrollTop = true; }
     else if (a === "sparte") { enterSub(); ui.view = "sparte:" + v; ui.pid = null; scrollTop = true; }
@@ -1948,6 +2542,9 @@
     else if (f.id === "f-subname") submitSubName(f);
     else if (f.id === "f-stammname" && canBesetzen()) submitStammName(f);
     else if (f.id === "f-stamm" && canBesetzen()) stammAsk(f);
+    else if (f.id === "pb-form" && pbOn()) pbSubmitCompose();
+    else if (f.classList.contains("pb-reply") && pbOn()) pbSubmitReply(f);
+    else if (f.classList.contains("pb-pform") && pbOn()) pbSubmitPoll(f);
   });
   document.addEventListener("change", function (e) {
     var t = e.target;
@@ -1958,15 +2555,30 @@
     if (t.id === "f-iseat" && t.value && SEAT[t.value]) { var reg = $("#f-ireg"); if (reg) reg.value = SEAT[t.value].reg; }
     if (t.id === "f-st") { var nw = $("#f-stneu-wrap"); if (nw) nw.hidden = t.value !== "__neu"; var se = $("#f-stamm-err"); if (se) se.hidden = true; }
     if (t.id === "f-ilead") { var w = $("#f-isparte-wrap"); if (w) w.hidden = !t.checked; }
+    if (t.id === "pb-to") { pb.draft.to = t.value; pb.draft.err = ""; var hn = $("#pb-to-hint"); if (hn) hn.textContent = pbToHint(); }
+    if (t.id === "pb-due") pb.draft.due = t.value;
+    if (t.id === "pb-proj") pb.draft.proj = t.value;
   });
   document.addEventListener("input", function (e) {
     if (e.target.id === "f-code-in") {
       var digits = e.target.value.replace(/\D/g, "");
       if (digits !== e.target.value) e.target.value = digits;
     }
+    var pt = e.target;
+    if (pt.id === "pb-text") pb.draft.text = pt.value;
+    else if (pt.id && pt.id.indexOf("pb-r-") === 0) pb.rd[pt.id.slice(5)] = pt.value;
+    if (pt.id && pt.tagName === "TEXTAREA" && pt.id.indexOf("pb-") === 0) {
+      var cn = document.getElementById(pt.id + "-n");
+      if (cn) cn.textContent = pt.value.length + " / " + PB_MAX + " Zeichen" + (pt.value.length >= PB_MAX ? " – Höchstlänge erreicht" : "");
+    }
   });
   $("#scrim").addEventListener("click", closeSheet);
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("#sheet").hidden) closeSheet(); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if (!$("#sheet").hidden) { closeSheet(); return; }
+    var art = e.target.closest && e.target.closest(".pb-card.is-open");
+    if (art && pbOn()) { e.preventDefault(); pbToggle(art.getAttribute("data-card")); }
+  });
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) return;
     applyFont();
