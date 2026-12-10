@@ -31,10 +31,14 @@
   var SEAT_IDX = {};
 
   /* ---------- Werkzeuge (öffnen in der App) ---------- */
+  /* Härtungsplan C1: Die Werkzeuge ziehen mit der App zur Organisation (gleiche Adresse, gemeinsame Anmeldung „tpb-auth“).
+     Übergang: resolveTools prüft zuerst die neue, dann die alte Adresse; „url“ gilt, bis die Probe antwortet (die alte Adresse
+     leitet nach dem Umzug selbst weiter). Nach dem Umzug nur noch die neue Adresse. */
   var TOOLS = [
-    { id: "buehne", title: "Bühnenplaner", sub: "Bühnenpläne je Programm", url: "https://leouli23.github.io/TPB-B-hnenplan/" },
-    { id: "instr", title: "Instrumentenübersicht", sub: "Schlagwerk-Disposition je Stück, wächst mit dem Notenarchiv", url: "https://leouli23.github.io/Untertitel-Studio/",
-      urls: ["https://leouli23.github.io/TPB-Schlagwerk-Disposition/", "https://leouli23.github.io/Untertitel-Studio/"] }
+    { id: "buehne", title: "Bühnenplaner", sub: "Bühnenpläne je Programm", url: "https://leouli23.github.io/TPB-B-hnenplan/",
+      urls: ["https://thephilharmonicbrass.github.io/TPB-B-hnenplan/", "https://leouli23.github.io/TPB-B-hnenplan/"] },
+    { id: "instr", title: "Instrumentenübersicht", sub: "Schlagwerk-Disposition je Stück, wächst mit dem Notenarchiv", url: "https://leouli23.github.io/TPB-Schlagwerk-Disposition/",
+      urls: ["https://thephilharmonicbrass.github.io/TPB-Schlagwerk-Disposition/", "https://leouli23.github.io/TPB-Schlagwerk-Disposition/"] }
   ];
   function resolveTools() {
     TOOLS.forEach(function (t) {
