@@ -5,7 +5,7 @@ description: "Ablauf für ein Release der TPB-Ensemble-App (TPB-App, Bühnenplan
 
 # TPB-App-Release
 
-Gilt für die Repositorys LeoUli23/TPB-App, TPB-B-hnenplan, TPB-Schlagwerk-Disposition und die Quellen in LeoUli23/TPB-Backup (app-werkzeug, schema, supabase/functions). Sprache intern Deutsch.
+Gilt für die Repositorys TPB-App (ab Härtung C1 thephilharmonicbrass/TPB-App), TPB-B-hnenplan, TPB-Schlagwerk-Disposition und die Quellen in LeoUli23/TPB-Backup (app-werkzeug, schema, supabase/functions). Sprache intern Deutsch.
 
 ## 0. Voraussetzung
 

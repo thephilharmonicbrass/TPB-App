@@ -7,7 +7,7 @@
    - Datenschutzerklärung datenschutz/: Netz zuerst, ohne Netz aus dem Speicher (F-035).
    - Dateien der App (assets/app/…, Name mit Prüfsumme): trägt baue_app.py in den Block BAU-ANFANG … BAU-ENDE ein.
    Für eine neue Version VERSION hochzählen. */
-const VERSION = "tpb-ensemble-v21";
+const VERSION = "tpb-ensemble-v22";
 const DATEIEN = "tpb-dateien-v1";
 const SHELL = [
   "./", "./manifest.webmanifest?v=3", "datenschutz/",

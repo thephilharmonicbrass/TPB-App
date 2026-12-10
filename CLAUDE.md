@@ -1,6 +1,6 @@
 # CLAUDE.md – TPB-App (öffentlich, GitHub Pages)
 
-Ausgelieferte Fassung der TPB-Ensemble-App unter https://leouli23.github.io/TPB-App/ (Login per E-Mail-Code, Supabase). Sicherheitsregeln: `SICHERHEIT.md` – vor jeder Änderung lesen.
+Ausgelieferte Fassung der TPB-Ensemble-App unter https://thephilharmonicbrass.github.io/TPB-App/ (Härtungsplan C1; bis zum Umzug noch https://leouli23.github.io/TPB-App/; Login per E-Mail-Code, Supabase). Sicherheitsregeln: `SICHERHEIT.md` – vor jeder Änderung lesen.
 
 ## Wichtig: Quelle liegt woanders
 
