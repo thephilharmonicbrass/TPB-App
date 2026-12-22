@@ -579,5 +579,9 @@ html.sheet-open body { position: fixed; left: 0; right: 0; }
 .pb-bar::-moz-progress-bar { background: #8fd0c1; }
 .pb-pform { display: grid; gap: 10px; padding: 12px; border-radius: 12px; border: 1px solid #8fd0c1; background: #f1faf7; }
 @media (prefers-reduced-motion: reduce) { .pb-cols { scroll-behavior: auto; } }
+/* Archiv je Jahr (F-076) */
+.archiv-jahr { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 48px; border-radius: 12px; }
+.archiv-jahr span:first-child::before { content: "›"; display: inline-block; width: 1em; color: var(--gold); }
+.archiv-jahr[aria-expanded="true"] span:first-child::before { transform: rotate(90deg); }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
