@@ -1,4 +1,4 @@
-/* TPB-App · gebaut aus TPB-Backup/app-werkzeug/quelle/app.js. Nicht von Hand ändern. */
+/* TPB-App · gebaut aus TPB-Backup/app-werkzeug/quelle/app/ (20 Module). Nicht von Hand ändern. */
 (function () {
   "use strict";
 
@@ -6,7 +6,7 @@
   var SB_URL = "https://vibrpjzjwpzifpljjukp.supabase.co";
   var SB_KEY = "sb_publishable_lVHKTlObiihOnrm-724Wdg_oPmVxItB";
   var UI_KEY = "tpb-beta-ui";
-  var VERSION_LABEL = "Version 13.5 · Stand 09.12.2026";
+  var VERSION_LABEL = "Version 13.6 · Stand 22.12.2026";
 
   var $ = function (s) { return document.querySelector(s); };
   function esc(s) {
@@ -71,7 +71,7 @@
   SPARTEN.forEach(function (s) { SPARTE_TITLE[s.id] = s.title; });
 
   /* ---------- Zustand der Oberfläche (nur dieses Gerät) ---------- */
-  var ui = { tab: "start", pid: null, view: null, filter: "alle", fs: "1" };
+  var ui = { tab: "start", pid: null, view: null, filter: "alle", fs: "1", archiv: {} };
   try {
     var savedUi = JSON.parse(localStorage.getItem(UI_KEY) || "null");
     if (savedUi) { ui.tab = savedUi.tab || "start"; ui.filter = savedUi.filter || "alle"; ui.fs = savedUi.fs || "1"; }
@@ -428,6 +428,8 @@
       return a.start < b.start ? -1 : a.start > b.start ? 1 : 0;
     });
   }
+  /* Projekt vorbei (F-076): wandert in der Übersicht ins Archiv, geordnet nach Jahr */
+  function vorbei(p) { var e = projEnd(p); return !!e && e < todayIso(); }
   function upcoming() {
     var t = todayIso();
     return sorted().filter(function (p) { return p.start && p.end >= t; });
@@ -612,6 +614,19 @@
     return html;
   }
 
+  /* Archiv je Jahr, neuestes zuerst, zugeklappt (F-076) */
+  function archivSection(alt) {
+    if (!alt.length) return "";
+    var jahre = {};
+    alt.forEach(function (p) { var j = projEnd(p).slice(0, 4); (jahre[j] = jahre[j] || []).unshift(p); });
+    return '<section class="sec"><h2 class="sec-h">Archiv</h2>' + Object.keys(jahre).sort().reverse().map(function (j) {
+      var auf = !!ui.archiv[j];
+      return '<button type="button" class="fchip archiv-jahr" data-action="archiv" data-v="' + j + '" aria-expanded="' + auf + '"><span>' + j + "</span><span>" +
+        jahre[j].length + (jahre[j].length === 1 ? " Projekt" : " Projekte") + "</span></button>" +
+        (auf ? '<div class="list">' + jahre[j].map(card).join("") + "</div>" : "");
+    }).join("") + "</section>";
+  }
+
   function screenKalender() {
     var f = ui.filter;
     var list = sorted().filter(function (p) { return f === "alle" || p.status === f; });
@@ -619,9 +634,11 @@
       [["alle", "Alle"], ["zugesagt", "Zugesagt"], ["planung", "In Planung"], ["idee", "Idee"]].map(function (x) {
         return '<button type="button" class="fchip" data-action="filter" data-v="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + "</button>";
       }).join("") + "</div>" + legend();
+    /* Aktuelles zuerst, Vergangenes im Archiv am Ende (F-076) */
+    var alt = list.filter(vorbei);
     var groups = {};
     var order = [];
-    list.forEach(function (p) {
+    list.filter(function (p) { return !vorbei(p); }).forEach(function (p) {
       var g = p.start ? p.start.slice(0, 4) : "Ohne Datum";
       if (!groups[g]) { groups[g] = []; order.push(g); }
       groups[g].push(p);
@@ -630,7 +647,7 @@
     order.forEach(function (g) {
       html += '<section class="sec"><h2 class="year">' + g + '</h2><div class="list">' + groups[g].map(card).join("") + "</div></section>";
     });
-    return html;
+    return html + archivSection(alt);
   }
 
   function respRow(p) {
@@ -2356,7 +2373,7 @@
     if (a === "reload") { loadAll(); return; }
     if (a === "close") { closeSheet(); return; }
     if (phase !== "app") return;
-    if (busy && ["tab", "open", "back", "sparte", "tool", "plan", "members", "filter", "fs", "doc", "doc-open", "pb-toggle", "pb-view", "pb-filter", "pb-gocol", "pb-showhidden"].indexOf(a) < 0) {
+    if (busy && ["tab", "open", "back", "sparte", "tool", "plan", "members", "filter", "archiv", "fs", "doc", "doc-open", "pb-toggle", "pb-view", "pb-filter", "pb-gocol", "pb-showhidden"].indexOf(a) < 0) {
       toast("Einen Moment bitte, es wird noch gespeichert …");
       return;
     }
@@ -2373,6 +2390,7 @@
       ui.pid = null; ui.view = null; scrollTop = true;
     }
     else if (a === "filter") { ui.filter = v; }
+    else if (a === "archiv") { ui.archiv[v] = !ui.archiv[v]; }
     else if (a === "fs") { ui.fs = v; applyFont(); }
     else if (a === "hint-off") { try { localStorage.setItem(HINT_KEY, "1"); } catch (err) { /* nur in diesem Fenster */ } }
     else if (a === "install" && deferredPrompt) {
