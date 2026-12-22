@@ -7,7 +7,7 @@
    - Datenschutzerklärung datenschutz/: Netz zuerst, ohne Netz aus dem Speicher (F-035).
    - Dateien der App (assets/app/…, Name mit Prüfsumme): trägt baue_app.py in den Block BAU-ANFANG … BAU-ENDE ein.
    Für eine neue Version VERSION hochzählen. */
-const VERSION = "tpb-ensemble-v24";
+const VERSION = "tpb-ensemble-v25";
 const DATEIEN = "tpb-dateien-v1";
 const SHELL = [
   "./", "./manifest.webmanifest?v=3", "datenschutz/",
@@ -19,8 +19,8 @@ const SHELL = [
   "assets/schrift/ibm-plex-mono-latin-500-normal.woff2", "assets/schrift/ibm-plex-mono-latin-ext-500-normal.woff2",
   "assets/js/supabase-2.117.3.js",
   /* BAU-ANFANG: Dateien der App, schreibt baue_app.py (Version 13.4) */
-  "assets/app/app.css?v=ae73c7fc6cae",
-  "assets/app/app.js?v=c1b72a2639ab",
+  "assets/app/app.css?v=3a4fe318b5cc",
+  "assets/app/app.js?v=f9d604485c4a",
   "assets/app/datenschutz.css?v=f10191cc5a93",
   "assets/app/datenschutz.js?v=6b7f5f305bd5",
   /* BAU-ENDE */

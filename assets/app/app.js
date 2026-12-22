@@ -1,4 +1,4 @@
-/* TPB-App · gebaut aus TPB-Backup/app-werkzeug/quelle/app/ (20 Module). Nicht von Hand ändern. */
+/* TPB-App · gebaut aus TPB-Backup/app-werkzeug/quelle/app/ (21 Module). Nicht von Hand ändern. */
 (function () {
   "use strict";
 
@@ -6,7 +6,7 @@
   var SB_URL = "https://vibrpjzjwpzifpljjukp.supabase.co";
   var SB_KEY = "sb_publishable_lVHKTlObiihOnrm-724Wdg_oPmVxItB";
   var UI_KEY = "tpb-beta-ui";
-  var VERSION_LABEL = "Version 13.6 · Stand 22.12.2026";
+  var VERSION_LABEL = "Version 13.7 · Stand 22.12.2026";
 
   var $ = function (s) { return document.querySelector(s); };
   function esc(s) {
@@ -211,7 +211,9 @@
         sb.from("read_requests").select("document_id,member_id,requested_by,requested_at,read_at,reminded_at"),
         /* Pinnboard (018): fehlt die Tabelle, bleibt das Brett ausgeblendet */
         sb.from("pinn_karten").select("id,von,an,an_person,an_register,art,text,frist,project_id,pruef_status,geprueft_von,umfrage_optionen,umfrage_offen,umfrage_id,anzahl,erstellt_am,erledigt_am,loeschen_am,absender_gesehen_am," +
-          "pinn_empfaenger(karte_id,member_id,gelesen_am,erledigt_am,gesehen_am,angepinnt,ausgeblendet),pinn_antworten(id,karte_id,von,text,system,erstellt_am),pinn_stimmen(karte_id,member_id,option)")
+          "pinn_empfaenger(karte_id,member_id,gelesen_am,erledigt_am,gesehen_am,angepinnt,ausgeblendet),pinn_antworten(id,karte_id,von,text,system,erstellt_am),pinn_stimmen(karte_id,member_id,option)"),
+        /* Reiseplan (020): fehlt die Tabelle, bleibt er ausgeblendet */
+        sb.from("reise_plaene").select(RP_SEL)
       ]);
       res.slice(0, 5).forEach(chk);
       var raw = {
@@ -221,7 +223,8 @@
         /* Bühnenpläne und Leseaufforderungen: fehlt die Tabelle, läuft die App ohne sie weiter */
         stagePlans: res[5] && !res[5].error ? (res[5].data || []) : [],
         readReqs: res[6] && !res[6].error ? (res[6].data || []) : [],
-        pinn: res[7] && !res[7].error ? pinnFlach(res[7].data || []) : null
+        pinn: res[7] && !res[7].error ? pinnFlach(res[7].data || []) : null,
+        reise: res[8] && !res[8].error ? (res[8].data || []) : null
       };
       applyRaw(raw);
       offline = false;
@@ -268,6 +271,7 @@
     emails = {};
     (raw.emails || []).forEach(function (e) { emails[e.member_id] = e.email; });
     pinnRaw = raw.pinn || null;
+    rpRaw = raw.reise || null;
     buildPinn();
     if (!isLead() && (ui.tab === "leitung")) ui.tab = "start";
   }
@@ -353,6 +357,8 @@
     if (/^Besetzung: /.test(m)) return m.slice(11);
     /* feste Meldung der Leitungsregel (Migration 015, B6) */
     if (/^Leitung: /.test(m)) return m.slice(9);
+    /* feste Meldungen des Reiseplans (020) */
+    if (/^Reiseplan: /.test(m)) return m.slice(11);
     if (/row-level security|permission denied|42501/i.test(m)) return "Dafür fehlen die Rechte.";
     if (/exceeded the maximum allowed size|Payload too large|413/i.test(m)) return "Die Datei ist zu groß (höchstens 25 MB).";
     if (/mime type|not supported/i.test(m)) return "Dieser Dateityp wird nicht unterstützt (PDF, Bilder, Office-Dateien).";
@@ -586,6 +592,7 @@
     var counts = { zugesagt: 0, planung: 0, idee: 0 };
     projects.forEach(function (p) { counts[p.status]++; });
     var html = installHint() + '<p class="banner">Beta mit echten Daten. Erinnerungen werden in der Beta noch nicht per E-Mail verschickt.</p>';
+    html += rpStart();
     html += pbDashboard();
     html += readSection();
     var open = myOpen();
@@ -1467,11 +1474,464 @@
     }
     return '<section class="sec"><h2 class="sec-h">Benachrichtigungen</h2>' + body + "</section>";
   }
+  /* ---------- Reiseplan ---------- */
+  var RP_SEL = "project_id,name,push_text,reise_tage(tag,ort,tz,restaurants)," +
+    "reise_eintraege(id,tag,von,bis,tz,art,titel,ort,karte,notiz,fuer_alle,frei_am,reise_personen(member_id))," +
+    "reise_kontakte(id,name,aufgabe,telefon)";
+  var RP_SPRACHE = "tpb-reise-sprache";
+  var RP_ARTEN = { reise: ["Reise", "Travel"], hotel: ["Hotel", "Hotel"], probe: ["Probe", "Rehearsal"], konzert: ["Konzert", "Concert"], essen: ["Essen", "Meal"],
+    kurs: ["Meisterkurs", "Masterclass"], frei: ["Frei", "Free time"], sonst: ["Sonstiges", "Other"] };
+  var RP_ZONEN = [["Europe/Vienna", "Wien, Berlin, Madrid", "Vienna, Berlin, Madrid"], ["Europe/Bucharest", "Klausenburg (+1 Std.)", "Cluj-Napoca (+1 h)"], ["Europe/London", "London (−1 Std.)", "London (−1 h)"]];
+  var rpRaw = null; /* null = Migration 020 fehlt, Reiseplan ausgeblendet */
+  var rp = { l: "de", pid: null, tag: null, heute: null, offen: null, kont: false, edit: false };
+  try { if (localStorage.getItem(RP_SPRACHE) === "en") rp.l = "en"; } catch (e) { /* ohne Speicher */ }
+
+  function rpL(de, en) { return rp.l === "de" ? de : en; }
+  function rpAn() { return !!rpRaw; }
+  /* Bearbeiten: Leitung und Besetzungsrecht (Helmut, Leo); Reisezeiten freigeben: nur Besetzungsrecht (wie 020) */
+  function rpDarf() { return isLead() || canBesetzen(); }
+  function rpKannAendern() { return rpDarf() && !offline; }
+
+  /* Plan eines Projekts; wer bearbeiten darf, sieht auch noch leere Projekte und Tage */
+  function rpPlan(pid) {
+    var p = byId(pid);
+    if (!rpAn() || !p || p.deletedAt) return null;
+    var r = rpRaw.filter(function (x) { return x.project_id === pid; })[0];
+    if (!r && !(rpDarf() && p.start)) return null;
+    var e = ((r && r.reise_eintraege) || []).map(function (x) {
+      return { id: x.id, tag: x.tag, von: (x.von || "").slice(0, 5), bis: (x.bis || "").slice(0, 5), tz: x.tz || "", art: x.art, titel: x.titel, ort: x.ort || "",
+        karte: x.karte || "", notiz: x.notiz || "", alle: x.fuer_alle, frei: x.art !== "reise" || !!x.frei_am, wer: (x.reise_personen || []).map(function (w) { return w.member_id; }) };
+    });
+    var tage = ((r && r.reise_tage) || []).map(function (t) { return { tag: t.tag, ort: t.ort || "", tz: t.tz, essen: t.restaurants || [] }; });
+    if (rpDarf() && p.start) {
+      for (var d = p.start, i = 0; d <= (projEnd(p) || p.start) && i < 61; d = plusDays(d, 1), i++) {
+        if (!tage.some(function (t) { return t.tag === d; })) tage.push({ tag: d, ort: "", tz: "Europe/Vienna", essen: [] });
+      }
+    } else {
+      tage = tage.filter(function (t) { return t.ort || t.essen.length || e.some(function (x) { return x.tag === t.tag; }); });
+    }
+    if (!tage.length) return null;
+    tage.sort(function (a, b) { return a.tag < b.tag ? -1 : 1; });
+    return { p: p, name: (r && r.name) || p.title, push: (r && r.push_text) || "", eigen: (r && r.name) || "", tage: tage, eintraege: e, kontakte: (r && r.reise_kontakte) || [] };
+  }
+
+  /* ----- Zeit: Tag + Ortszeit + Zeitzone (Sommerzeit über Intl) ----- */
+  function rpMin(t) { return +t.slice(0, 2) * 60 + +t.slice(3, 5); }
+  function rpHm(m) { return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
+  function rpTeile(ms, tz) {
+    var t = {};
+    new Intl.DateTimeFormat("en-GB", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(ms).forEach(function (x) { t[x.type] = x.value; });
+    return t;
+  }
+  function rpVersatz(ms, tz) {
+    var t = rpTeile(ms, tz);
+    return Date.UTC(+t.year, +t.month - 1, +t.day, +t.hour, +t.minute) - Math.floor(ms / 6e4) * 6e4;
+  }
+  function rpPunkt(tag, zeit, tz) {
+    var u = Date.parse(tag + "T" + zeit + ":00Z"), a = u - rpVersatz(u, tz);
+    return u - rpVersatz(a, tz);
+  }
+  function rpTagObj(P, tag) { return P.tage.filter(function (t) { return t.tag === tag; })[0]; }
+  function rpTz(P, x) { var t = rpTagObj(P, x.tag); return x.tz || (t ? t.tz : "Europe/Vienna"); }
+  function rpBeginn(P, x) { return x.von ? rpPunkt(x.tag, x.von, rpTz(P, x)) : null; }
+  function rpEnde(P, x) {
+    if (!x.von || !x.bis) return null;
+    var z = rpPunkt(x.tag, x.bis, rpTz(P, x));
+    return z <= rpBeginn(P, x) ? z + 864e5 : z;
+  }
+  /* Heute nach der Ortszeit des jeweiligen Tages */
+  function rpHeute(P) {
+    function lokal(tz) { var t = rpTeile(Date.now(), tz); return t.year + "-" + t.month + "-" + t.day; }
+    var h = P.tage.filter(function (t) { return lokal(t.tz) === t.tag; })[0];
+    return h ? h.tag : lokal(P.tage[0].tz);
+  }
+  function rpDatum(tag, o) { return new Intl.DateTimeFormat(rpL("de-AT", "en-GB"), Object.assign({ timeZone: "UTC" }, o)).format(new Date(tag + "T12:00:00Z")); }
+  function rpListe(P, tag) {
+    return P.eintraege.filter(function (x) { return x.tag === tag; }).sort(function (a, b) {
+      return (rpBeginn(P, a) || 9e15) - (rpBeginn(P, b) || 9e15) || a.bis.localeCompare(b.bis) || a.titel.localeCompare(b.titel);
+    });
+  }
+  function rpNaechster(P) {
+    var n = Date.now();
+    return P.eintraege.filter(function (x) { return x.von && rpBeginn(P, x) > n; }).sort(function (a, b) { return rpBeginn(P, a) - rpBeginn(P, b); })[0];
+  }
+  function rpDauer(ms) {
+    var m = Math.max(1, Math.round(ms / 6e4)), h = Math.floor(m / 60), t = Math.round(m / 1440);
+    if (m >= 2160) return rpL("in " + t + " Tagen", "in " + t + " days");
+    if (h) return rpL("in " + h + " Std." + (m % 60 ? " " + m % 60 + " Min." : ""), "in " + h + " h" + (m % 60 ? " " + m % 60 + " min" : ""));
+    return rpL("in " + m + " Min.", "in " + m + " min");
+  }
+  /* nur https und nur Google Maps (wie private.reise_karte_ok); leer = "", nicht erlaubt = null */
+  function rpLink(u) {
+    if (!u) return "";
+    if (/[\s"'<>\\]/.test(u)) return null;
+    return /^https:\/\/(maps\.app\.goo\.gl\/|goo\.gl\/maps\/|maps\.google\.(com|de|at)\/|(www\.)?google\.(com|de|at)\/maps([\/?]|$))/.test(u) ? u : null;
+  }
+
+  /* ----- Anzeige ----- */
+  var RP_PFEIL = '<svg class="rp-pfeil" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5l4.5 4.5L11.5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  function rpKnopf(a, v, text, kl) { return '<button type="button" class="' + (kl || "btn") + '" data-action="rp-' + a + '" data-v="' + esc(v) + '">' + text + "</button>"; }
+  function rpNamen(ids) { return ids.map(function (id) { var m = memberById(id); return m ? m.name : ""; }).filter(Boolean).sort().join(", "); }
+  function rpZonenName(tz) { var z = RP_ZONEN.filter(function (x) { return x[0] === tz; })[0]; return (z ? z[rp.l === "de" ? 1 : 2] : tz).replace(/ \(.*/, ""); }
+
+  function rpZeile(P, x, nx, heute) {
+    var n = Date.now(), b = rpBeginn(P, x), z = rpEnde(P, x), t = rpTagObj(P, x.tag);
+    var laeuft = b && z && b <= n && n < z, vorbeiE = b ? (z || b) <= n : x.tag < heute, next = nx && nx.id === x.id, auf = rp.offen === x.id;
+    var fremd = x.tz && t && rpVersatz(rpPunkt(x.tag, "12:00", x.tz), x.tz) !== rpVersatz(rpPunkt(x.tag, "12:00", x.tz), t.tz);
+    var marke = "";
+    if (next) marke += '<span class="rp-jetzt">' + rpL("Als Nächstes, ", "Up next, ") + rpDauer(b - n) + "</span>";
+    if (laeuft) marke += '<span class="rp-jetzt">' + rpL("Läuft gerade", "Now") + "</span>";
+    if (fremd) marke += "<span>" + rpL("Ortszeit ", "Local time ") + esc(rpZonenName(x.tz)) + "</span>";
+    if (!x.alle) marke += '<span class="rp-nur">' + (rpDarf() ? x.wer.length + " " + (x.wer.length === 1 ? rpL("Person", "person") : rpL("Personen", "people")) : rpL("Einzeltermin", "Individual")) + "</span>";
+    if (!x.frei) marke += '<span class="rp-intern">' + rpL("Noch nicht freigegeben", "Not released yet") + "</span>";
+    var h = rpLink(x.karte), innen = "";
+    if (x.notiz) innen += "<p>" + esc(x.notiz) + "</p>";
+    if (h) innen += '<a class="rp-karte" href="' + esc(h) + '" target="_blank" rel="noopener noreferrer">' + rpL("In Google Maps öffnen", "Open in Google Maps") + "</a>";
+    if (!x.alle && rpDarf()) innen += '<p class="leise">' + rpL("Für: ", "For: ") + esc(rpNamen(x.wer)) + "</p>";
+    if (!innen) innen = '<p class="leise">' + rpL("Weitere Angaben folgen.", "More details to follow.") + "</p>";
+    if (!x.frei) innen += canBesetzen() && !offline ? '<div class="btns">' + rpKnopf("frei", x.id, rpL("Reisezeit freigeben", "Release travel time"), "btn primary") + "</div>"
+      : rpDarf() && !canBesetzen() ? '<p class="leise">' + rpL("Freigeben kann nur Helmut.", "Only Helmut can release this.") + "</p>" : "";
+    if (rp.edit && rpKannAendern()) innen += '<div class="btns">' + rpKnopf("bearb", x.id, rpL("Bearbeiten", "Edit")) + rpKnopf("kopie", x.id, rpL("Kopieren", "Copy")) +
+      (x.art === "reise" && x.frei && canBesetzen() ? rpKnopf("sperr", x.id, rpL("Freigabe zurücknehmen", "Withdraw release")) : "") + "</div>";
+    return '<li class="rp-e ' + x.art + (vorbeiE ? " vorbei" : "") + (next ? " naechster" : "") + '">' +
+      '<button type="button" class="rp-auf" data-action="rp-auf" data-v="' + x.id + '" aria-expanded="' + auf + '" aria-controls="rp-m-' + x.id + '">' +
+      (x.von ? '<span class="rp-zeit">' + esc(x.von) + (x.bis ? "<small>" + rpL("bis ", "to ") + esc(x.bis) + "</small>" : "") + "</span>" : '<span class="rp-zeit folgt">' + rpL("folgt", "tba") + "</span>") +
+      '<span class="rp-was"><span class="rp-art"><span>' + RP_ARTEN[x.art][rp.l === "de" ? 0 : 1] + "</span>" + marke + '</span><span class="rp-titel">' + esc(x.titel) + "</span>" +
+      (x.ort ? '<span class="rp-ort">' + esc(x.ort) + "</span>" : x.art === "frei" ? "" : '<span class="rp-ort folgt">' + rpL("Ort folgt", "Venue tba") + "</span>") + "</span>" + RP_PFEIL + "</button>" +
+      '<div class="rp-mehr' + (auf ? " offen" : "") + '" id="rp-m-' + x.id + '"><div><div class="rp-innen">' + innen + "</div></div></div></li>";
+  }
+  function rpZeitzone(t) {
+    var a = rpPunkt(t.tag, "12:00", t.tz), diff = Math.round((rpVersatz(a, t.tz) - rpVersatz(a, "Europe/Vienna")) / 36e5), n = Math.abs(diff);
+    return diff ? "<br>" + rpL("Ortszeit, " + n + " Std. " + (diff > 0 ? "vor" : "hinter") + " Wien", "Local time, " + n + " h " + (diff > 0 ? "ahead of" : "behind") + " Vienna") : "";
+  }
+  function rpKopf() {
+    return '<div class="rp-lang" role="group" aria-label="Sprache / Language">' + ["de", "en"].map(function (l) {
+      return '<button type="button" data-action="rp-l" data-v="' + l + '" aria-pressed="' + (rp.l === l) + '">' + l.toUpperCase() + "</button>";
+    }).join("") + "</div>";
+  }
+
+  function screenReise(P) {
+    var tage = P.tage, h = rpHeute(P);
+    /* öffnet immer beim heutigen Tag, vor der Reise beim ersten, danach beim letzten; auch wenn inzwischen ein neuer Tag begonnen hat */
+    if (rp.pid !== P.p.id || rp.heute !== h || !rpTagObj(P, rp.tag)) {
+      if (rp.pid !== P.p.id) { rp.edit = false; rp.kont = false; }
+      rp.pid = P.p.id; rp.heute = h; rp.offen = null;
+      rp.tag = rpTagObj(P, h) ? h : (tage.filter(function (t) { return t.tag > h; })[0] || tage[tage.length - 1]).tag;
+    }
+    var t = rpTagObj(P, rp.tag), l = rpListe(P, rp.tag), nx = rpNaechster(P), ed = rp.edit && rpKannAendern();
+    var html = '<div class="rp" lang="' + rp.l + '"><div class="rp-tage" role="tablist" aria-label="' + rpL("Tage", "Days") + '">' + tage.map(function (x) {
+      var on = x.tag === rp.tag;
+      return '<button type="button" role="tab" id="rp-t-' + x.tag + '" class="rp-tag' + (x.tag === h ? " heute" : "") + (x.tag < h ? " vorbei" : "") + '" data-action="rp-tag" data-v="' + x.tag +
+        '" aria-label="' + esc(rpDatum(x.tag, { weekday: "long", day: "numeric", month: "long" }) + (x.tag === h ? rpL(", heute", ", today") : "")) + '" aria-selected="' + on + '" aria-controls="rp-ablauf" tabindex="' + (on ? 0 : -1) + '">' +
+        "<span>" + (x.tag === h ? rpL("Heute", "Today") : esc(rpDatum(x.tag, { weekday: "short" }).replace(".", ""))) + "</span><b>" + (+x.tag.slice(8)) + "</b></button>";
+    }).join("") + '</div><div id="rp-ablauf" role="tabpanel" aria-labelledby="rp-t-' + rp.tag + '">';
+    html += '<div class="rp-gross"><h2><span>' + esc(rpDatum(t.tag, { weekday: "long" })) + "</span>" + esc(rpDatum(t.tag, { day: "numeric", month: "long" })) + '</h2><div class="rp-zeile"><p>' +
+      (t.tag === h ? '<span class="rp-heute">' + rpL("Heute", "Today") + "</span>" : "") + (t.ort ? esc(t.ort) : rpL("Ort folgt", "Place tba")) + rpZeitzone(t) + "</p>" +
+      (t.tag !== h && rpTagObj(P, h) ? rpKnopf("tag", h, rpL("Zurück zu heute", "Back to today"), "rp-link") : "") +
+      (rpKannAendern() ? rpKnopf("edit", "", ed ? rpL("Fertig", "Done") : rpL("Bearbeiten", "Edit"), "rp-link") : "") + "</div></div>";
+    html += l.length ? '<ol class="rp-liste">' + l.map(function (x) { return rpZeile(P, x, nx, h); }).join("") + "</ol>"
+      : '<p class="rp-leer">' + rpL("Der Ablauf für diesen Tag folgt.", "The schedule for this day will follow.") + "</p>";
+    if (ed) html += '<div class="rp-werk">' + rpKnopf("plus", "", rpL("Eintrag hinzufügen", "Add entry"), "btn primary") + rpKnopf("tagb", "", rpL("Tag und Restaurants", "Day and restaurants")) +
+      (l.length && tage.length > 1 ? rpKnopf("tagk", "", rpL("Tag kopieren", "Copy day")) : "") + rpKnopf("tagneu", "", rpL("Weiterer Tag", "Another day")) + rpKnopf("name", "", rpL("Name und Nachricht", "Name and notification")) + "</div>";
+    if (rp.tag === h && nx && nx.tag !== h) html += '<p class="rp-ende">' + rpL("Für heute geschafft. Weiter geht es ", "That's it for today. Next: ") +
+      rpKnopf("tag", nx.tag, esc(rpDatum(nx.tag, { weekday: "long" }) + ", " + nx.von + " " + nx.titel), "rp-link") + "</p>";
+    if (t.essen.length) html += '<section class="rp-abend"><h2 class="rp-h">' + rpL("Restaurants am Abend", "Restaurants tonight") + '</h2><ul class="rp-rest">' + t.essen.map(function (r) {
+      var u = rpLink(r.karte);
+      return "<li>" + (u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(r.name) + "<small>Google Maps</small></a>" : "<span>" + esc(r.name) + "</span>") + "</li>";
+    }).join("") + "</ul></section>";
+    if (P.kontakte.length || ed) html += '<section class="rp-kont"><button type="button" class="rp-auf" data-action="rp-kont" data-v="" aria-expanded="' + rp.kont + '" aria-controls="rp-m-kont"><span class="rp-h">' + rpL("Kontakte", "Contacts") + "</span>" + RP_PFEIL +
+      '</button><div class="rp-mehr' + (rp.kont ? " offen" : "") + '" id="rp-m-kont"><div>' + P.kontakte.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (k) {
+        return '<div class="rp-person"><span><b>' + esc(k.name) + "</b><small>" + esc(k.aufgabe || "") + '</small></span><a href="tel:' + esc(k.telefon.replace(/[^+\d]/g, "")) + '">' + esc(k.telefon) + "</a>" + (ed ? rpKnopf("kb", k.id, rpL("Ändern", "Edit"), "rp-link") : "") + "</div>";
+      }).join("") + (ed ? '<div class="rp-werk">' + rpKnopf("kb", "", rpL("Kontakt hinzufügen", "Add contact")) + "</div>" : "") + '<p class="rp-ende">' + rpL("Kontakte werden nach dem Projekt gelöscht.", "Contacts are deleted after the project.") + "</p></div></div></section>";
+    return html + '<p class="rp-fuss">' + rpL("Auch ohne Netz lesbar. Alle Zeiten in Ortszeit.", "Readable offline. All times are local.") + "</p></div></div>";
+  }
+  /* nach jedem render(): gewählten Tag in die Mitte der Reiter holen */
+  function rpNachRender() {
+    var on = $('.rp-tag[aria-selected="true"]'), leiste = $(".rp-tage");
+    if (on && leiste) leiste.scrollLeft = on.offsetLeft - (leiste.clientWidth - on.offsetWidth) / 2;
+  }
+  /* Neu zeichnen, ohne den Tastaturfokus zu verlieren */
+  function rpZeichnen() {
+    var f = document.activeElement, a = f && f.getAttribute && f.getAttribute("data-action"), v = a && f.getAttribute("data-v");
+    render();
+    if (a) { var z = [].filter.call(document.querySelectorAll("#app [data-action]"), function (x) { return x.getAttribute("data-action") === a && x.getAttribute("data-v") === v; })[0]; if (z) z.focus({ preventScroll: true }); }
+  }
+  /* Zugang vom Projekt und vom Start aus */
+  function rpProjektKnopf(p) {
+    return rpPlan(p.id) ? '<div class="btns"><button type="button" class="btn primary" data-action="rp-zeig" data-v="' + p.id + '">Reiseplan öffnen</button></div>' : "";
+  }
+  function rpStart() {
+    if (!rpAn()) return "";
+    var html = rpRaw.map(function (r) { return rpPlan(r.project_id); }).filter(Boolean).filter(function (P) {
+      var h = rpHeute(P);
+      return P.eintraege.length && P.tage[P.tage.length - 1].tag >= h && P.tage[0].tag <= plusDays(h, 14);
+    }).sort(function (a, b) { return a.tage[0].tag < b.tage[0].tag ? -1 : 1; }).map(function (P) {
+      var h = rpHeute(P), nx = rpNaechster(P);
+      var was = nx ? (nx.tag === h ? "Heute" : rpDatumDe(nx.tag)) + (", " + nx.von + " " + nx.titel) : "ab " + rpDatumDe(P.tage[0].tag);
+      return '<button type="button" class="row" data-action="rp-zeig" data-v="' + P.p.id + '"><span><b>' + esc(P.name) + "</b><span>" + esc(was) + "</span></span></button>";
+    }).join("");
+    return html ? '<section class="sec"><h2 class="sec-h">Reiseplan</h2><div class="links">' + html + "</div></section>" : "";
+  }
+  function rpDatumDe(tag) { return WD[toDate(tag).getDay()] + " " + dm(tag); }
+  function rpZeig(pid) { if (!rpPlan(pid)) return false; enterSub(); ui.pid = null; ui.view = "reise:" + pid; rp.pid = null; return true; }
+
+  /* ----- Fenster ----- */
+  function rpBlatt(titel, html, ctx) { openSheet('<h2 id="sheet-title">' + titel + '</h2><div class="rp-blatt" lang="' + rp.l + '">' + html + "</div>", { rp: ctx || {} }); }
+  function rpFeld(id, name, typ, wert, x) { return '<div class="fld"><label for="' + id + '">' + name + '</label><input id="' + id + '" type="' + typ + '" value="' + esc(wert) + '" ' + (x || "") + "></div>"; }
+  function rpFuss(weg) { return '<p class="form-error" role="alert"></p><div class="btns"><button type="submit" class="btn primary">' + rpL("Speichern", "Save") + "</button>" + (weg || "") + "</div>"; }
+  function rpTagWahl(P, id, name, wert, ohne) {
+    return '<div class="fld"><label for="' + id + '">' + name + '</label><select id="' + id + '">' + P.tage.filter(function (t) { return t.tag !== ohne; }).map(function (t) {
+      return '<option value="' + t.tag + '"' + (t.tag === wert ? " selected" : "") + ">" + esc(rpDatum(t.tag, { weekday: "short", day: "numeric", month: "numeric" }) + (t.ort ? ", " + t.ort : "")) + "</option>";
+    }).join("") + "</select></div>";
+  }
+  function rpZonenWahl(id, name, wert, leer) {
+    var l = RP_ZONEN.map(function (z) { return [z[0], z[rp.l === "de" ? 1 : 2]]; });
+    if (wert && !l.some(function (z) { return z[0] === wert; })) l.push([wert, wert]);
+    if (leer) l.unshift(["", leer]);
+    return '<div class="fld"><label for="' + id + '">' + name + '</label><select id="' + id + '">' + l.map(function (z) { return '<option value="' + esc(z[0]) + '"' + (z[0] === (wert || "") ? " selected" : "") + ">" + esc(z[1]) + "</option>"; }).join("") + "</select></div>";
+  }
+  var RP_MAPS = 'placeholder="https://maps.app.goo.gl/…" autocomplete="off" maxlength="2000"';
+  function rpFormEintrag(P, x, neu, titel) {
+    var leute = members.filter(function (m) { return m.active; });
+    rpBlatt(titel, '<form id="rp-f-eintrag" novalidate>' +
+      '<div class="fld" role="group" aria-label="' + rpL("Art", "Type") + '"><label>' + rpL("Art", "Type") + '</label><div class="wahl">' + Object.keys(RP_ARTEN).map(function (a) {
+        return '<button type="button" class="fchip" data-action="rp-art" data-v="' + a + '" aria-pressed="' + (a === x.art) + '">' + RP_ARTEN[a][rp.l === "de" ? 0 : 1] + "</button>"; }).join("") + "</div></div>" +
+      rpFeld("rp-titel", rpL("Titel", "Title"), "text", x.titel, 'maxlength="120" autocomplete="off"') + rpTagWahl(P, "rp-tagw", rpL("Tag", "Day"), x.tag) +
+      '<div class="zwei">' + rpFeld("rp-von", rpL("Beginn", "Start"), "time", x.von) + rpFeld("rp-bis", rpL("Ende", "End"), "time", x.bis) + "</div>" +
+      '<p class="note">' + rpL("Leer lassen, wenn etwas noch fehlt. Dann steht dort „folgt“.", "Leave empty if unknown. It will read “tba”.") + "</p>" +
+      '<div class="schieb" id="rp-schieb" hidden><label class="check"><input type="checkbox" id="rp-mit"><span id="rp-mitt"></span></label></div>' +
+      rpZonenWahl("rp-tz", rpL("Ortszeit", "Local time"), x.tz, rpL("wie am Morgen dieses Tages", "same as this morning")) +
+      rpFeld("rp-ort", rpL("Ort", "Place"), "text", x.ort, 'maxlength="160" autocomplete="off"') + rpFeld("rp-karte", rpL("Google-Maps-Link", "Google Maps link"), "url", x.karte, RP_MAPS) +
+      '<div class="fld"><label for="rp-notiz">' + rpL("Notiz", "Note") + '</label><textarea id="rp-notiz" maxlength="1000">' + esc(x.notiz) + "</textarea></div>" +
+      '<div class="fld" role="group" aria-label="' + rpL("Für wen", "For whom") + '"><label>' + rpL("Für wen", "For whom") + '</label><div class="wahl"><button type="button" class="fchip" data-action="rp-wer" data-v="alle" aria-pressed="' + x.alle + '">' + rpL("Alle", "Everyone") +
+      '</button><button type="button" class="fchip" data-action="rp-wer" data-v="einzeln" aria-pressed="' + !x.alle + '">' + rpL("Einzelne Personen", "Selected people") + "</button></div></div>" +
+      '<div id="rp-leute"' + (x.alle ? " hidden" : "") + '><div class="leute">' + leute.map(function (m) {
+        return '<label class="check"><input type="checkbox" name="rp-p" value="' + m.id + '"' + (x.wer.indexOf(m.id) >= 0 ? " checked" : "") + "><span>" + esc(m.name) + "</span></label>"; }).join("") +
+      '</div><p class="note">' + rpL("Nur diese Personen und die Leitung sehen den Eintrag.", "Only these people and the management see this entry.") + "</p></div>" +
+      '<div id="rp-reise"' + (x.art === "reise" ? "" : " hidden") + '><p class="note">' + rpL("Reisezeiten sieht das Ensemble erst nach der Freigabe durch Helmut. Nach jeder Änderung ist eine neue Freigabe nötig.", "The ensemble sees travel times only once Helmut has released them. Any change needs a new release.") + "</p>" +
+      (canBesetzen() ? '<label class="check"><input type="checkbox" id="rp-gleich"' + (!neu && x.art === "reise" && x.frei ? " checked" : "") + "><span>" + rpL("Gleich freigeben", "Release right away") + "</span></label>" : "") + "</div>" +
+      rpFuss(neu ? "" : rpKnopf("weg", x.id, rpL("Eintrag löschen", "Delete entry"), "btn weg")) + "</form>", { x: x, neu: neu, art: x.art, P: P });
+  }
+  function rpFolgende(c) {
+    if (c.neu || !c.x.von) return [];
+    var b = rpBeginn(c.P, c.x);
+    return c.P.eintraege.filter(function (y) { return y.tag === c.x.tag && y.id !== c.x.id && y.von && rpBeginn(c.P, y) >= b; });
+  }
+  /* Beginn geändert: Das Ende wandert mit, solange es niemand selbst geändert hat; Häkchen „mitverschieben“ anbieten */
+  function rpSchieb() {
+    var c = sheetCtx && sheetCtx.rp, x = c && c.x;
+    if (!x || c.neu || !$("#rp-von")) return;
+    var v = $("#rp-von").value, f = rpFolgende(c), delta = v && x.von ? rpMin(v) - rpMin(x.von) : 0, an = !!delta && f.length > 0 && $("#rp-tagw").value === x.tag;
+    if (v && x.von && x.bis && !c.bisSelbst) $("#rp-bis").value = rpHm((rpMin(x.bis) + delta + 1440) % 1440);
+    $("#rp-schieb").hidden = !an;
+    if (!an) { $("#rp-mit").checked = false; return; }
+    $("#rp-mitt").textContent = rpL("Folgende Einträge des Tages mitverschieben (", "Move the following entries too (") + f.length + ", " + (delta > 0 ? "+" : "−") + Math.abs(delta) + " Min.)";
+  }
+  function rpRestZeilen(l) {
+    return l.map(function (r, i) { return '<div class="rzeile">' + rpFeld("rp-rn" + i, "Restaurant " + (i + 1), "text", r.name, 'maxlength="120" autocomplete="off"') + rpFeld("rp-rk" + i, rpL("Google-Maps-Link", "Google Maps link"), "url", r.karte || "", RP_MAPS) + "</div>"; }).join("");
+  }
+  function rpLesRest() { var o = []; for (var i = 0; $("#rp-rn" + i); i++) o.push({ name: $("#rp-rn" + i).value.trim(), karte: $("#rp-rk" + i).value.trim() }); return o; }
+  function rpFehler(m) { var f = $("#sheet .form-error"); if (!f || $("#sheet").hidden) { toast(m); return; } f.textContent = m; f.scrollIntoView({ block: "nearest" }); }
+  function rpLinkFehler() { rpFehler(rpL("Bitte einen Google-Maps-Link einfügen, der mit https:// beginnt.", "Please paste a Google Maps link starting with https://.")); }
+
+  /* ----- Speichern: Das Fenster schließt erst, wenn es geklappt hat ----- */
+  async function rpTun(fn, args, danach) {
+    if (busy) return;
+    if (offline || !navigator.onLine) { rpFehler(rpL("Ohne Netz geht das nicht. Bitte noch einmal versuchen, sobald Netz da ist.", "This needs a connection. Please try again once you are online.")); return; }
+    setBusy(true);
+    var data = null, ok = false;
+    try {
+      data = chk(await sb.rpc(fn, args)).data;
+      ok = true;
+      closeSheet();
+      await loadAll(true);
+    } catch (e) {
+      console.warn("Reiseplan", e);
+      rpFehler(errText(e));
+    } finally { setBusy(false); }
+    if (ok) danach(data);
+  }
+  /* „Ensemble benachrichtigen?“ – nie automatisch, nur Betroffene, je Änderung höchstens einmal (prüft auch der Server) */
+  function rpFragen(r, was) {
+    var P = rpPlan(rp.pid);
+    if (!r || !r.aenderung || !P) { toast(was); return; }
+    var n = r.empfaenger.length;
+    rpBlatt(rpL("Ensemble benachrichtigen?", "Notify the ensemble?"), '<p class="note">' + esc(was) + " " + rpL("Möchtest du jetzt eine Nachricht schicken?", "Send a notification now?") + "</p>" +
+      '<div class="rp-push"><b>TPB Ensemble</b><span>' + esc("Änderung im Tagesplan: " + P.name) + "</span></div><p>" +
+      (r.alle ? rpL("Geht an alle, die mitspielen (" + n + (n === 1 ? " Person)." : " Personen)."), "Goes to everyone playing (" + n + (n === 1 ? " person)." : " people).")) : rpL("Geht nur an: ", "Goes only to: ") + esc(rpNamen(r.empfaenger))) + "</p>" +
+      '<div class="btns">' + rpKnopf("senden", r.aenderung, rpL("Jetzt senden", "Send now"), "btn primary") + '<button type="button" class="btn" data-action="close">' + rpL("Nicht senden", "Don't send") + "</button></div>", { senden: true });
+  }
+  async function rpSenden(id) {
+    var c = sheetCtx && sheetCtx.rp;
+    if (!c || !c.senden || c.weg) return;
+    c.weg = true; /* zweiter Tipp zählt nicht */
+    closeSheet();
+    setBusy(true);
+    try {
+      var r = await sb.functions.invoke("tpb-reiseplan", { body: { aenderung: id, app: APP_ART } });
+      var st = r.error && r.error.context && r.error.context.status;
+      if (r.error) toast(st === 409 ? rpL("Diese Nachricht wurde schon geschickt.", "This notification was already sent.") : rpL("Die Nachricht konnte nicht geschickt werden. Der Plan ist gespeichert.", "The notification could not be sent. The plan is saved."));
+      else if (!r.data || !r.data.gesendet) toast(rpL("Von den Betroffenen hat niemand Benachrichtigungen eingeschaltet.", "None of the people concerned have notifications turned on."));
+      else toast(rpL("Nachricht geschickt.", "Notification sent."));
+    } catch (e) { toast(rpL("Die Nachricht konnte nicht geschickt werden. Der Plan ist gespeichert.", "The notification could not be sent. The plan is saved.")); }
+    finally { setBusy(false); }
+  }
+
+  /* ----- Bedienung (aufgerufen aus Modul 19) ----- */
+  function rpKlapp(el, id) {
+    var o = el.getAttribute("aria-expanded") === "true", z = document.getElementById(id);
+    el.setAttribute("aria-expanded", String(!o));
+    if (z) z.classList.toggle("offen", !o);
+  }
+  function rpDruck(el) { el.parentNode.querySelectorAll(".fchip").forEach(function (x) { x.setAttribute("aria-pressed", String(x === el)); }); }
+  function rpSicher(el) { if (el.getAttribute("data-armed") === "1") return true; el.setAttribute("data-armed", "1"); el.textContent = rpL("Wirklich löschen?", "Really delete?"); return false; }
+  function rpAct(a, el) {
+    var v = el.getAttribute("data-v");
+    if (a === "zeig") { if (rpZeig(v)) { render(); window.scrollTo(0, 0); } return; }
+    if (a === "l") { rp.l = v; try { localStorage.setItem(RP_SPRACHE, v); } catch (e) { /* ohne Speicher */ } rpZeichnen(); return; }
+    var P = rp.pid && rpPlan(rp.pid);
+    if (!P) return;
+    if (a === "tag") { rp.tag = v; rp.offen = null; render(); var tb = document.getElementById("rp-t-" + v); if (tb) tb.focus({ preventScroll: true }); return; }
+    if (a === "auf") {
+      if (rp.offen && rp.offen !== v) { var alt = $('.rp-auf[data-v="' + rp.offen + '"]'); if (alt) rpKlapp(alt, "rp-m-" + rp.offen); }
+      rpKlapp(el, "rp-m-" + v); rp.offen = rp.offen === v ? null : v; return;
+    }
+    if (a === "kont") { rpKlapp(el, "rp-m-kont"); rp.kont = !rp.kont; return; }
+    /* ab hier ändern: nur Leitung und Besetzungsrecht */
+    if (!rpDarf()) return;
+    var x = P.eintraege.filter(function (y) { return y.id === v; })[0], c = sheetCtx && sheetCtx.rp;
+    if (a === "edit") { rp.edit = !rp.edit; rpZeichnen(); }
+    else if (a === "plus") rpFormEintrag(P, { tag: rp.tag, von: "", bis: "", tz: "", art: "probe", titel: "", ort: "", karte: "", notiz: "", alle: true, wer: [] }, true, rpL("Neuer Eintrag", "New entry"));
+    else if (a === "bearb" && x) rpFormEintrag(P, x, false, rpL("Eintrag bearbeiten", "Edit entry"));
+    else if (a === "kopie" && x) rpFormEintrag(P, x, true, rpL("Kopie des Eintrags", "Copy of entry"));
+    else if (a === "art" && c) { c.art = v; rpDruck(el); $("#rp-reise").hidden = v !== "reise"; }
+    else if (a === "wer") { rpDruck(el); $("#rp-leute").hidden = v === "alle"; }
+    else if (a === "weg") { if (rpSicher(el)) rpTun("reise_eintrag_loeschen", { p_id: v }, function (r) { rpFragen(r, rpL("Eintrag gelöscht.", "Entry deleted.")); }); }
+    else if (a === "frei" && canBesetzen()) rpTun("reise_eintrag_freigeben", { p_id: v, p_frei: true }, function (r) { rpFragen(r, rpL("Freigegeben, die Reisezeit ist jetzt sichtbar.", "Released, the travel time is now visible.")); });
+    else if (a === "sperr" && canBesetzen()) rpTun("reise_eintrag_freigeben", { p_id: v, p_frei: false }, function () { toast(rpL("Die Reisezeit ist wieder verborgen.", "The travel time is hidden again.")); });
+    else if (a === "senden") rpSenden(v);
+    else if (a === "tagb" || a === "tagneu") {
+      var t = rpTagObj(P, rp.tag), neu = a === "tagneu", erst = P.p.start || P.tage[0].tag, letzt = projEnd(P.p) || erst;
+      if (neu) t = { ort: "", tz: t.tz, essen: [] };
+      rpBlatt(neu ? rpL("Weiterer Tag", "Another day") : rpL("Tag und Restaurants", "Day and restaurants"), '<form id="rp-f-tag" novalidate>' +
+        (neu ? rpFeld("rp-tagd", rpL("Datum", "Date"), "date", "", 'min="' + plusDays(erst, -7) + '" max="' + plusDays(letzt, 2) + '"') : "") +
+        rpFeld("rp-tort", rpL("Stadt", "City"), "text", t.ort, 'maxlength="80" autocomplete="off"') + rpZonenWahl("rp-ttz", rpL("Ortszeit am Morgen", "Local time in the morning"), t.tz) +
+        '<p class="note">' + rpL("Restaurants am Abend. Zum Entfernen den Namen leeren.", "Restaurants for the evening. Clear the name to remove one.") + '</p><div id="rp-rest">' + rpRestZeilen(t.essen.length ? t.essen : [{ name: "" }]) + "</div>" +
+        rpKnopf("restplus", "", rpL("Weiteres Restaurant", "Another restaurant"), "rp-link") + rpFuss() + "</form>", { tag: neu ? null : rp.tag });
+    }
+    else if (a === "restplus") { var l = rpLesRest(); if (l.length < 8) { l.push({ name: "" }); $("#rp-rest").innerHTML = rpRestZeilen(l); $("#rp-rn" + (l.length - 1)).focus(); } }
+    else if (a === "tagk") {
+      var n = rpListe(P, rp.tag).length, dat = rpDatum(rp.tag, { day: "numeric", month: "long" }), ziel = P.tage.filter(function (y) { return y.tag > rp.tag; })[0] || P.tage[0];
+      rpBlatt(rpL("Tag kopieren", "Copy day"), '<form id="rp-f-tagk"><p class="note">' + esc(rpL("Einträge vom " + dat + ": " + n + ". Sie kommen zu den Einträgen des gewählten Tages dazu, nichts wird überschrieben. Reisezeiten müssen dort neu freigegeben werden.",
+        "Entries on " + dat + ": " + n + ". They are added to the chosen day, nothing is overwritten. Travel times need a new release there.")) + "</p>" + rpTagWahl(P, "rp-ziel", rpL("Auf welchen Tag?", "To which day?"), ziel.tag, rp.tag) + rpFuss() + "</form>");
+    }
+    else if (a === "name") rpBlatt(rpL("Name und Nachricht", "Name and notification"), '<form id="rp-f-name">' + rpFeld("rp-name", rpL("Name des Plans", "Name of the plan"), "text", P.name, 'maxlength="80" autocomplete="off"') +
+      rpFeld("rp-ptext", rpL("Nachricht am Morgen: Hier der neue Tagesplan …", "Morning message (German): Hier der neue Tagesplan …"), "text", P.push, 'maxlength="60" autocomplete="off" placeholder="unserer Mai-Tour"') +
+      '<p class="note">' + rpL("Beides steht in den Nachrichten aufs Handy. Bitte keine privaten Angaben.", "Both appear in phone notifications. Please no private details.") + "</p>" + rpFuss() + "</form>");
+    else if (a === "kb") {
+      var k = P.kontakte.filter(function (y) { return y.id === v; })[0] || { name: "", aufgabe: "", telefon: "" };
+      rpBlatt(v ? rpL("Kontakt ändern", "Edit contact") : rpL("Neuer Kontakt", "New contact"), '<form id="rp-f-kontakt" novalidate>' + rpFeld("rp-kname", "Name", "text", k.name, 'maxlength="120" autocomplete="off"') +
+        rpFeld("rp-kaufg", rpL("Aufgabe", "Role"), "text", k.aufgabe || "", 'maxlength="120" autocomplete="off"') + rpFeld("rp-ktel", rpL("Telefon", "Phone"), "tel", k.telefon, 'maxlength="40" autocomplete="off"') +
+        '<label class="check"><input type="checkbox" id="rp-kok"><span>' + rpL("Im Einvernehmen: Die Person ist damit einverstanden, dass ihre Nummer hier steht.", "Agreed: this person has consented to being listed here.") + '</span></label><p class="note">' + rpL("Wird nach dem Projekt gelöscht.", "Deleted after the project.") + "</p>" +
+        rpFuss(v ? rpKnopf("kweg", v, rpL("Kontakt löschen", "Delete contact"), "btn weg") : "") + "</form>", { k: v || null });
+    }
+    else if (a === "kweg") { if (rpSicher(el)) rpTun("reise_kontakt_loeschen", { p_id: v }, function () { toast(rpL("Kontakt gelöscht.", "Contact deleted.")); }); }
+  }
+
+  function rpSubmit(f) {
+    var c = sheetCtx && sheetCtx.rp, P = rp.pid && rpPlan(rp.pid), w = function (id) { return $("#" + id).value.trim(); };
+    if (!c || !P || !rpDarf()) return;
+    var gut = function () { toast(rpL("Gespeichert.", "Saved.")); };
+    $("#sheet .form-error").textContent = "";
+    if (f.id === "rp-f-eintrag") {
+      var x = c.x, von = w("rp-von"), bis = w("rp-bis"), karte = rpLink(w("rp-karte")), einzeln = !$("#rp-leute").hidden, tag = w("rp-tagw");
+      var wer = [].map.call(document.querySelectorAll('[name="rp-p"]:checked'), function (i) { return i.value; });
+      if (!w("rp-titel")) return rpFehler(rpL("Bitte einen Titel eintragen.", "Please enter a title."));
+      if (bis && !von) return rpFehler(rpL("Bitte auch den Beginn eintragen.", "Please enter a start time too."));
+      if (karte === null) return rpLinkFehler();
+      if (einzeln && !wer.length) return rpFehler(rpL("Bitte mindestens eine Person wählen.", "Please choose at least one person."));
+      var mit = $("#rp-mit").checked && !$("#rp-schieb").hidden, delta = mit ? rpMin(von) - rpMin(x.von) : 0;
+      if (mit && rpFolgende(c).some(function (y) { var z = rpMin(y.von) + delta; return z < 0 || z > 1439; })) return rpFehler(rpL("So rutscht ein Eintrag über Mitternacht. Bitte einzeln ändern.", "An entry would move past midnight. Please change it separately."));
+      rpTun("reise_eintrag_speichern", { p_id: c.neu ? null : x.id, p_project: P.p.id, p_tag: tag, p_von: von || null, p_bis: bis || null, p_tz: w("rp-tz") || null, p_art: c.art, p_titel: w("rp-titel"), p_ort: w("rp-ort") || null,
+        p_karte: karte || null, p_notiz: w("rp-notiz") || null, p_personen: einzeln ? wer : null, p_mitverschieben: mit, p_freigeben: c.art === "reise" && !!($("#rp-gleich") && $("#rp-gleich").checked) }, function (r) {
+        rp.tag = tag; rp.offen = null; render();
+        rpFragen(r, r && r.verschoben ? rpL("Gespeichert, " + r.verschoben + " weitere verschoben.", "Saved, " + r.verschoben + " more moved.") : rpL("Gespeichert.", "Saved."));
+      });
+    } else if (f.id === "rp-f-tag") {
+      var ziel = c.tag || w("rp-tagd"), l = rpLesRest().filter(function (r) { return r.name; });
+      if (!ziel) return rpFehler(rpL("Bitte ein Datum wählen.", "Please choose a date."));
+      if (l.some(function (r) { return rpLink(r.karte) === null; })) return rpLinkFehler();
+      if (!c.tag && rpTagObj(P, ziel)) return rpFehler(rpL("Diesen Tag gibt es schon.", "This day already exists."));
+      rpTun("reise_tag_speichern", { p_project: P.p.id, p_tag: ziel, p_ort: w("rp-tort") || null, p_tz: w("rp-ttz"), p_restaurants: l.map(function (r) { return { name: r.name, karte: r.karte || null }; }) }, function () { rp.tag = ziel; render(); gut(); });
+    } else if (f.id === "rp-f-tagk") {
+      var nach = w("rp-ziel");
+      rpTun("reise_tag_kopieren", { p_project: P.p.id, p_von: rp.tag, p_nach: nach }, function (r) { rp.tag = nach; rp.offen = null; render(); rpFragen(r, rpL("Einträge kopiert: ", "Entries copied: ") + (r ? r.kopiert : 0) + "."); });
+    } else if (f.id === "rp-f-name") {
+      rpTun("reise_plan_speichern", { p_project: P.p.id, p_name: w("rp-name") === P.p.title ? null : w("rp-name") || null, p_push_text: w("rp-ptext") || null }, gut);
+    } else if (f.id === "rp-f-kontakt") {
+      if (!w("rp-kname") || !/^[+0-9][0-9 ()\/-]{4,39}$/.test(w("rp-ktel"))) return rpFehler(rpL("Bitte Name und Telefonnummer eintragen.", "Please enter name and phone number."));
+      if (!$("#rp-kok").checked) return rpFehler(rpL("Ohne das Einvernehmen lässt sich der Kontakt nicht speichern.", "The contact can't be saved without consent."));
+      rpTun("reise_kontakt_speichern", { p_id: c.k, p_project: P.p.id, p_name: w("rp-kname"), p_aufgabe: w("rp-kaufg") || null, p_telefon: w("rp-ktel"), p_einvernehmen: true }, function () { rp.kont = true; render(); gut(); });
+    }
+  }
+  function rpEingabe(t) {
+    var c = sheetCtx && sheetCtx.rp;
+    if (!c) return;
+    if (t.id === "rp-bis") c.bisSelbst = true;
+    if (t.id === "rp-von" || t.id === "rp-tagw") rpSchieb();
+  }
+
+  /* ----- Tage wechseln: Pfeiltasten und Wischen. Der Tag folgt dem Finger, sobald die Bewegung klar waagrecht ist; senkrecht
+     scrollt der Browser wie immer (touch-action: pan-y). Der Bildschirmrand bleibt frei für die Zurück-Geste des Telefons. ----- */
+  function rpOffenJetzt() { return phase === "app" && !!$("#rp-ablauf") && $("#sheet").hidden; }
+  function rpNachbar(r) { var P = rpPlan(rp.pid), l = P ? P.tage.map(function (t) { return t.tag; }) : []; return l[l.indexOf(rp.tag) + r]; }
+  function rpWechsel(z, r, fokus) {
+    rp.tag = z; rp.offen = null; render();
+    var m = $("#rp-ablauf"), tb = document.getElementById("rp-t-" + z);
+    if (m) m.classList.add(r > 0 ? "von-rechts" : "von-links");
+    if (fokus && tb) tb.focus({ preventScroll: true });
+  }
+  function rpTaste(e) {
+    if (!/^Arrow(Left|Right)$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !rpOffenJetzt() || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    var r = e.key === "ArrowRight" ? 1 : -1, z = rpNachbar(r);
+    if (z) { e.preventDefault(); rpWechsel(z, r, true); }
+  }
+  var rpW = null;
+  function rpWischAus() { var m = $("#rp-ablauf"); if (rpW && rpW.an && m) { m.classList.add("zurueck"); m.style.transform = ""; } rpW = null; }
+  document.addEventListener("touchstart", function (e) {
+    var t = e.touches[0];
+    if (rpW) rpWischAus();
+    if (e.touches.length > 1 || !rpOffenJetzt() || !e.target.closest || !e.target.closest("#rp-ablauf") || t.clientX < 24 || t.clientX > window.innerWidth - 24) return;
+    rpW = { x: t.clientX, y: t.clientY, t: e.timeStamp, dx: 0, an: false };
+  }, { passive: true });
+  document.addEventListener("touchmove", function (e) {
+    if (!rpW) return;
+    if (e.touches.length > 1 || !rpOffenJetzt()) { rpWischAus(); return; }
+    var t = e.touches[0], dx = t.clientX - rpW.x, dy = t.clientY - rpW.y;
+    if (!rpW.an) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { rpW = null; return; }
+      if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+      rpW.an = true;
+    }
+    rpW.dx = dx;
+    $("#rp-ablauf").style.transform = "translateX(" + (rpNachbar(dx < 0 ? 1 : -1) ? dx : dx / 5) + "px)";
+  }, { passive: true });
+  document.addEventListener("touchcancel", rpWischAus);
+  document.addEventListener("touchend", function (e) {
+    if (!rpW || !rpW.an) { rpW = null; return; }
+    var r = rpW.dx < 0 ? 1 : -1, z = rpNachbar(r), weit = Math.abs(rpW.dx) > window.innerWidth * 0.28 || (Math.abs(rpW.dx) > 40 && Math.abs(rpW.dx) / (e.timeStamp - rpW.t) > 0.4);
+    if (z && weit) { rpW = null; rpWechsel(z, r); } else rpWischAus();
+  });
+  /* „Als Nächstes, in … Min.“ und „Heute“ aktuell halten */
+  setInterval(function () { if (!document.hidden && !busy && !rpW && rpOffenJetzt()) rpZeichnen(); }, 60000);
+
   function applyHash(h) {
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* egal */ }
     if (h === "#lesen") { ui.tab = "start"; ui.pid = null; ui.view = null; }
     else if (h === "#brett") { ui.tab = "start"; ui.pid = null; ui.view = null; pb.view = "fuer"; pb.filter = ""; }
     else if (h === "#infos") { ui.tab = "infos"; ui.pid = null; ui.view = null; }
+    else if (/^#reise=/.test(h)) rpZeig(h.slice(7));
     else if (/^#p=/.test(h)) { var pid = h.slice(3); if (byId(pid)) { enterSub(); ui.pid = pid; ui.view = null; } }
   }
 
@@ -1607,6 +2067,7 @@
     var s = mySeatIn(p);
     var html = '<p class="meta"><span class="chip ' + p.status + '">' + STATUS_LABEL[p.status] + "</span><span>" + esc(range(p)) + "</span>" + (p.conductor ? "<span>" + esc(p.conductor) + "</span>" : "") + "</p>";
     if (p.hint) html += '<p class="note">' + esc(p.hint) + "</p>";
+    html += rpProjektKnopf(p);
     var lt = p.loeschFelder && !p.deletedAt ? loeschtag(p) : null;
     if (isAdmin() && lt && (lt <= plusDays(todayIso(), 14) || p.aufschub)) {
       var ltTxt = lt < todayIso() ? "frühestens 3 Tage nach der Vorwarnung" : "am " + dmy(lt + "T12:00:00");
@@ -1791,6 +2252,7 @@
       if (parts[0] === "members" && isLead()) return { k: "members", title: "Mitglieder" };
       if (parts[0] === "tool") { var t = toolById(parts[1]); if (t) return { k: "tool", t: t, title: t.title }; }
       if (parts[0] === "plan") { var sp = planById(parts.slice(1).join(":")); if (sp) return { k: "plan", sp: sp, title: sp.title }; }
+      if (parts[0] === "reise") { var rpl = rpPlan(parts[1]); if (rpl) return { k: "reise", P: rpl, title: rpl.name }; }
       if (parts[0] === "datei") { var dv = docById(parts.slice(1).join(":")); if (dv) return { k: "datei", d: dv, title: dv.title }; }
     }
     ui.pid = null;
@@ -1808,10 +2270,11 @@
       : ui.tab === "start" ? "Guten Tag, " + firstName(me.name)
       : ui.tab === "meine" ? (lead ? "Erinnerungen" : "Meine Rückmeldung")
       : TITLES[ui.tab];
-    var top = '<header class="top"><div class="top-row"><p class="eyebrow">The Philharmonic Brass</p>' + (offline ? '<span class="chip beta">Offline</span>' : "") + "</div>" +
+    var reise = sv && sv.k === "reise";
+    var top = '<header class="top' + (reise ? " rp-top" : "") + '"><div class="top-row"><p class="eyebrow">The Philharmonic Brass</p>' + (offline ? '<span class="chip beta">Offline</span>' : "") + "</div>" +
       (offline ? '<p class="me">Ohne Netz · Stand ' + esc(standText(standIso)) + ". Zusagen und Änderungen gehen wieder, sobald Netz da ist.</p>" : "") +
       (sv ? '<button type="button" class="back" data-action="back">' + BACK_ICON + "Zurück</button>" : "") +
-      "<h1>" + esc(title) + "</h1>" +
+      "<h1>" + esc(title) + "</h1>" + (reise ? rpKopf() : "") +
       (!sv && ui.tab === "start" ? '<p class="me">' + (mySeat() ? "Dein Platz: " + esc(SEAT[mySeat()].label) : "Noch kein Platz zugeordnet") + (lead ? " · Leitung" : "") + "</p>" : "") +
       "</header>";
     var body = p ? screenDetail(p)
@@ -1819,6 +2282,7 @@
       : sv && sv.k === "members" ? screenMembers()
       : sv && sv.k === "tool" ? screenTool(sv.t)
       : sv && sv.k === "plan" ? screenPlan(sv.sp)
+      : reise ? screenReise(sv.P)
       : sv && sv.k === "datei" ? screenDatei(sv.d)
       : ui.tab === "kalender" ? screenKalender()
       : ui.tab === "leitung" ? screenLeitung()
@@ -1841,6 +2305,7 @@
         (t[0] === "meine" && badge ? '<span class="badge">' + badge + "</span>" : "") +
         (t[0] === "start" && pbBadge ? '<span class="badge pb-badge"><span aria-hidden="true">' + pbBadge + '</span><span class="vh">, ' + pbBadge + " ungelesen</span></span>" : "") + "</button>";
     }).join("");
+    if (reise) rpNachRender();
   }
 
   /* ---------- Blatt, Hinweis, Laden ---------- */
@@ -2364,7 +2829,7 @@
         me = null; phase = "login";
         login = { step: "email", email: "", error: "", info: "", cooldownUntil: 0 };
         ui.tab = "start"; ui.pid = null; ui.view = null; inSub = false;
-        pinnRaw = null; pinn = []; pb = { view: "fuer", filter: "", open: {}, fcol: {}, snap: {}, pollFor: null, showHidden: false, rd: {}, delAsk: null, draft: pbEmptyDraft() };
+        rpRaw = null; rp.pid = null; rp.edit = false; pinnRaw = null; pinn = []; pb = { view: "fuer", filter: "", open: {}, fcol: {}, snap: {}, pollFor: null, showHidden: false, rd: {}, delAsk: null, draft: pbEmptyDraft() };
         saveUi();
         render();
       });
@@ -2373,12 +2838,13 @@
     if (a === "reload") { loadAll(); return; }
     if (a === "close") { closeSheet(); return; }
     if (phase !== "app") return;
-    if (busy && ["tab", "open", "back", "sparte", "tool", "plan", "members", "filter", "archiv", "fs", "doc", "doc-open", "pb-toggle", "pb-view", "pb-filter", "pb-gocol", "pb-showhidden"].indexOf(a) < 0) {
+    if (busy && ["tab", "open", "back", "sparte", "tool", "plan", "members", "filter", "archiv", "fs", "doc", "doc-open", "pb-toggle", "pb-view", "pb-filter", "pb-gocol", "pb-showhidden", "rp-zeig", "rp-tag", "rp-auf", "rp-kont", "rp-l"].indexOf(a) < 0) {
       toast("Einen Moment bitte, es wird noch gespeichert …");
       return;
     }
 
     if (a.indexOf("pb-") === 0) { if (pbOn()) pbAct(a, el); return; }
+    if (a.indexOf("rp-") === 0) { if (rpAn()) rpAct(a.slice(3), el); return; }
     if (a === "tab") { leaveSub(); ui.tab = v; scrollTop = true; }
     else if (a === "open" && p) { enterSub(); ui.pid = p.id; ui.view = null; scrollTop = true; }
     else if (a === "sparte") { enterSub(); ui.view = "sparte:" + v; ui.pid = null; scrollTop = true; }
@@ -2564,6 +3030,7 @@
     else if (f.id === "f-subname") submitSubName(f);
     else if (f.id === "f-stammname" && canBesetzen()) submitStammName(f);
     else if (f.id === "f-stamm" && canBesetzen()) stammAsk(f);
+    else if (f.id.indexOf("rp-f-") === 0 && rpAn()) rpSubmit(f);
     else if (f.id === "pb-form" && pbOn()) pbSubmitCompose();
     else if (f.classList.contains("pb-reply") && pbOn()) pbSubmitReply(f);
     else if (f.classList.contains("pb-pform") && pbOn()) pbSubmitPoll(f);
@@ -2578,6 +3045,7 @@
     if (t.id === "f-st") { var nw = $("#f-stneu-wrap"); if (nw) nw.hidden = t.value !== "__neu"; var se = $("#f-stamm-err"); if (se) se.hidden = true; }
     if (t.id === "f-ilead") { var w = $("#f-isparte-wrap"); if (w) w.hidden = !t.checked; }
     if (t.id === "pb-to") { pb.draft.to = t.value; pb.draft.err = ""; var hn = $("#pb-to-hint"); if (hn) hn.textContent = pbToHint(); }
+    rpEingabe(t);
     if (t.id === "pb-due") pb.draft.due = t.value;
     if (t.id === "pb-proj") pb.draft.proj = t.value;
   });
@@ -2587,6 +3055,7 @@
       if (digits !== e.target.value) e.target.value = digits;
     }
     var pt = e.target;
+    rpEingabe(pt);
     if (pt.id === "pb-text") pb.draft.text = pt.value;
     else if (pt.id && pt.id.indexOf("pb-r-") === 0) pb.rd[pt.id.slice(5)] = pt.value;
     if (pt.id && pt.tagName === "TEXTAREA" && pt.id.indexOf("pb-") === 0) {
@@ -2596,7 +3065,7 @@
   });
   $("#scrim").addEventListener("click", closeSheet);
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape") { rpTaste(e); return; }
     if (!$("#sheet").hidden) { closeSheet(); return; }
     var art = e.target.closest && e.target.closest(".pb-card.is-open");
     if (art && pbOn()) { e.preventDefault(); pbToggle(art.getAttribute("data-card")); }
